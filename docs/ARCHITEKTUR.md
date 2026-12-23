@@ -1,0 +1,173 @@
+# Apple II auf dem SidecarTridge Multi-device – Ausgangslage und Architektur
+
+Stand 2026-12-23, vor Phase 0. Fünftes Emulatorprojekt nach `sidecart_c64_emu`,
+`sidecart_800xl_emu`, `sidecart_cpc_emu` und dessen RP2350-Port `sidecart_cpc_rp2350`
+(Nachbarordner unter `~/prj/`). Deren `docs/ARCHITEKTUR.md` enthalten die Messungen
+und Entscheidungen zur ST-Ein-/Ausgabe, die hier weiter gelten. Am nächsten liegt
+`sidecart_cpc_emu` (v0.3.2): gleiche Aufteilung, gleicher Viewer, gleiche Menüs.
+
+## 1. Konzept (wie bei C64, 800XL und CPC)
+
+- Der **RP2040** (Pico W, 250 MHz, 1,15 V) emuliert den Apple II auf **core 1**.
+  Core 0 bedient das Template: Cartridge-Bus zum ST, Befehle, SD-Karte, Setup-Menü,
+  Bildumwandlung.
+- Der **Atari ST** (einfacher ST, keine STE-Funktionen; läuft aber auch auf dem STE)
+  zeigt nur das Bild, spielt den Ton auf dem YM2149 und liefert Tastatur und Joystick.
+- Disketten, Programme und ROMs kommen von der SD-Karte der Cartridge (Ordner z. B.
+  `/apple2`, `/apple2/roms`).
+- Grundlage ist `md-microfirmware-template` v1.3.0 (Remote `template`). Ein eigenes
+  GitHub-Repo (`origin`) legt der Nutzer an. Dev-UUID wie immer `44444444-…`; für die
+  App vorgemerkt: `51f75f15-7875-4073-bcd2-e6f0dd78c1c9` (in `desc/app.json` und
+  `Makefile` erst zum ersten Release eintragen).
+- Wi-Fi bleibt aus (kostet ~6 KB RAM für CYW43 und lwIP, siehe CPC-Projekt
+  `CPC_NO_WIFI`). Die LED des Pico W hängt am Wi-Fi-Chip; Blinken bei Diskzugriff
+  daher nur, wenn das RAM reicht.
+
+## 2. Der Kern – Kandidaten (Entscheidung in Phase 0)
+
+| Kern | Sprache, Lizenz | Modelle | Pro | Contra |
+|---|---|---|---|---|
+| **Reload** (github.com/vsladkov/reload-emulator) | C, Header im Stil von floooh/chips; `apple2.h`, `apple2e.h`, `mos6502cpu.h`, `beeper.h` zlib; `disk2_fdc.h`/`disk2_fdd.h`/`apple2_lc.h` ohne Vermerk, Repo ohne LICENSE (klären) | ][+ (48 KB + Language Card), //e (128 KB, 80 Spalten), Disk II Slot 6, ProDOS-HDD Slot 7 | **Läuft schon auf dem RP2040** (Olimex Neo6502/RP2040pc, mit DVI), taktgenau, kompakt (~11.000 Zeilen inkl. 6502), PC-Fassung (sokol) als Referenz und Host-Test | 6502-Kern taktgestuft (Kosten auf dem M0+ messen), Disk-II-Lizenz offen, letzte Änderung 06/2025 |
+| **aiie / MCUME picoaiie** (Jorj Bauer, Fassung von J.-M. Harvengt) | C++, Repo ohne LICENSE-Feld | //e | Für Mikrocontroller geschrieben (Teensy) | In MCUME nur für **RP2350** (`MCUME_pico2/picoaiie`), nicht für den RP2040 |
+| microM8 (Paleotronic) | Go, Open Source | ][ bis //e, viele Extras | Sehr vollständig | Go mit Laufzeit, Desktop – nicht auf den RP2040 portierbar; höchstens Referenz |
+| izapple2 (ivanizag) | Go, GPL-3.0 | ][+, //e, viele Karten | Gut lesbar, aktiv | Go – nur als Referenz |
+| POM2 (github.com/habib256/pom2, geprüft 2026-12-23) | C++17, GPL-3.0 (wie dieses Repo, also verträglich) | ][, ][+, //e, //c, //c Plus, PAL | Sehr genau (6502/65C02 gegen die Tom-Harte-Testvektoren, Disk II bitgenau mit WOZ); **eigenes Disk-II-Boot-PROM ohne Apples Bytes** (`src/DiskIIBootRom.h`) | Desktop/WASM-Anwendung mit ~510.000 Zeilen; `Memory` allein hält über 250 KB Arrays (64 KB RAM + 64 KB `writable`-Flags + 64 KB Aux + LC-Bänke), dazu `std::mutex`/`map`/`deque`/`vector`, ein virtueller Aufruf je Buszugriff – auf dem RP2040 nicht einsetzbar. Als Referenz und als Vorlage einer eigenen Disk-II-Emulation brauchbar |
+| AppleWin, LinApple, MAME, Epple-II | C/C++ | alle | Referenz für Verhalten und Disk-II-Timing | Viel zu groß für den RP2040 |
+
+Vorschlag: **Reload** als Submodul `third_party/reload-emulator`, nie direkt ändern,
+nur `src/` bauen (wie frank-cpc im CPC-Projekt nur `src/cap32/`). Erst **Apple ][+**
+(64 KB passen wie die 64 KB des CPC), //e später (128 KB: zweite 64 KB ganz oder
+teilweise auf der SD-Karte wie die 6128-Seiten im CPC-Projekt – oder nur im
+RP2350-Port). Vor dem Einbinden die Lizenz der Disk-II-Dateien klären (Issue beim
+Autor oder eigene Disk-II-Emulation nach AppleWin/izapple2/POM2 als Vorbild; POM2 ist
+GPL-3 wie dieses Repo, sein Boot-PROM ohne Apple-Code könnte das P5-ROM auf der
+SD-Karte optional machen). Stand 2026-12-23: Reload unverändert seit 06/2025, weiter
+ohne LICENSE; `apple2.h` und `mos6502cpu.h` zlib, `disk2_fdc.h`, `disk2_fdd.h` und
+`apple2_lc.h` ohne Vermerk.
+
+## 2a. Phase 0 (erledigt 2026-12-23, auf dem Gerät getestet)
+
+**Entscheidung:** Reload ist Submodul (`third_party/reload-emulator`, shallow, ohne
+seine eigenen Submodule – `rp/build.sh` holt nur pico-sdk, pico-extras und fatfs-sdk
+rekursiv). Genutzt wird **nur der 6502** (`src/chips/mos6502cpu.h`, zlib, aus
+floooh/chips abgeleitet, taktgestuft, Register als Struct statt 64-Bit-Pins). Reloads
+Maschine `apple2.h` nicht: 53 KB Bildpuffer im Zustand, Gleitkomma im Beeper, braucht
+`apple2_lc.h`/`disk2_*.h` (ohne Lizenz) und `apple2_fdc_rom.h` – **das ist Apples
+P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei statische
+4-KB-Seiten).
+
+- `rp/src/apple2/a2machine.c`: eigene Maschine nach Apples Beschreibung – 48 KB RAM,
+  Language Card 16 KB ($C080–$C08F, Schreibfreigabe nach zwei Lesezugriffen auf eine
+  ungerade Adresse), Tastaturlatch $C000/$C010, Lautsprecher $C030 (nur gezählt),
+  Videoschalter $C050–$C057. Seitentabelle für $D000/$E000/$F000 (4 KB). Noch nicht:
+  Slots, Paddles, Knöpfe, Floating Bus (nicht beantwortete Lesezugriffe lassen den Bus
+  stehen). Reiner C-Code ohne Pico-SDK.
+- `rp/src/apple2/a2roms.c`: `/apple2/roms/apple2plus.rom` (auch `apple2p.rom`,
+  `apple2_plus.rom`; 12 KB $D000–$FFFF oder 16 KB $C000–$FFFF) → Flash `A2ROMS_FLASH`
+  (0x10118000, 32 KB, oberes Ende von `ROM_TEMP`, ROM + Deskriptor-Sektor) → RAM.
+  Ohne Datei auf der Karte startet der Apple aus der Flash-Kopie.
+- `rp/src/apple2/a2host.c`: core 1, 17.030 Takte pro Bild, getaktet auf 16.688 µs,
+  Messfenster 60 Bilder; Tastenwarteschlange von core 0 (eine Taste, sobald der Apple
+  die letzte genommen hat). Core 1 wird vor jedem Flash-Schreiben gestoppt (save,
+  erase, langer SELECT-Druck, Sprung zum Booster).
+- Setup-Menü: `a` (Status: fps, Last, schlechtester Frame, 6502-Register, Videomodus,
+  Lautsprecher-Klicks, 16 Textzeilen; `a 8` ab Zeile 8), `type <Text>` (tippt Text +
+  RETURN, Kleinbuchstaben werden groß).
+- `tools/host/build.sh` → `tools/host/build/a2test`: ohne Argument Selbsttest mit
+  eigenem, handassembliertem Programm statt Apple-ROM (Text, Language Card,
+  Tastatur, Strobe, Lautsprecher, Videomodus; alle 7 PASS); mit ROM-Datei bootet er
+  den ][+ und tippt optional Text.
+- 250 MHz / 1,15 V (Makefile, wie die Nachbarprojekte), Wi-Fi aus (`A2_NO_WIFI`).
+- **Speicher (Release-Build):** `a2machine.c` ganz im RAM (6502-Code 7 KB +
+  Sprungtabelle 8 KB, per `EXCLUDE_FILE` im Linkerskript – Achtung, dort ein
+  Leerzeichen nach `*libm.a:`, sonst liest ld `*libm.a:*a2machine.c.o` als
+  Archivmitglied). `.data` endet bei 0x20006C70, damit `commRing` bei 0x20008000
+  (~5 KB Verschnitt). Heap 32 KB, danach 10,4 KB frei. Flash 114 KB Code.
+- **Gemessen auf dem Gerät** (250 MHz / 1,15 V, Release-Build, ][+ am
+  Applesoft-Prompt, ROM aus `/apple2/roms`): bootet mit Banner und Piepton (192
+  Klicks) zum `]`-Prompt, `type PRINT 2+2` → `4`. **59,9 fps, Last 54 %, schlechtester
+  Frame 54 %** (~9 ms von 16,7 ms). Ein Apple-Takt kostet also ~130 RP-Takte
+  (6502-Schritt + Bus), von ~245 verfügbaren.
+- **Folgerung:** Reloads 6502 aus dem RAM reicht mit Reserve; anders als beim CPC
+  ist kein eigener Kernumbau nötig. Die übrigen ~46 % von core 1 stehen für Video-
+  Aufzeichnung (Phase 1), Disk II (Phase 3) und Lautsprecher (Phase 4) bereit.
+  Bei 225 MHz wären es rechnerisch ~60 % – ob der Takt sinken kann, wird mit Bild
+  und Disk II neu gemessen.
+
+## 3. Abbildung auf den ST
+
+- **Bild:** Apple II 280 × 192 (Text 40 × 24 mit 7 × 8 Zeichen, Lo-Res 40 × 48, Hi-Res
+  280 × 192) → ST Low-Res 320 × 200, 16 Farben: passt ohne Skalierung, 20 Pixel Rand
+  links und rechts, 4 Zeilen oben und unten. Hi-Res-Farben (Schwarz, Weiß, Violett,
+  Grün, Blau, Orange nach NTSC-Artefaktregel) und die 16 Lo-Res-Farben auf
+  ST-Stufen 0–7 runden; die 16 ST-Farben reichen für alle Modi gleichzeitig (gemischter
+  Modus: 4 Textzeilen unten). 80 Spalten und Double Hi-Res (560 breit) → ST Mid-Res
+  (640 × 200, 4 Farben), wie MODE 2 im CPC-Projekt.
+- **Bildrate:** Apple II 59,92 Hz (NTSC). Der ST kann **60 Hz** fahren, und 192 Zeilen
+  passen in seine 200: kein Öffnen des unteren Randes nötig (anders als CPC und 800XL,
+  dort Timer B und die STE-/Timer-C-Lektionen aus v0.3.1/v0.3.2 bzw. v1.0.1/v1.0.2).
+  Ein ST, der auf 50 Hz bleiben muss (Monitor), zeigt jedes sechste Bild nicht.
+- **Ton:** der 1-Bit-Lautsprecher ($C030) ist die größte offene Frage. Wege: (a) pro
+  Bild oder Teilbild die Flankenfrequenz messen und als YM-Ton ausgeben (Pieptöne und
+  einfache Musik gut, Sprache und PWM-Tricks nicht); (b) Abtastwerte auf dem RP
+  bilden und den ST per MFP Timer A über das YM-Lautstärkeregister abspielen lassen
+  (wie Sample-Wiedergabe; kostet ST-Rechenzeit neben dem Bildkopieren, im C64-Projekt
+  gibt es dazu Messungen). Mockingboard (2 × AY) ginge direkt auf den YM2149 (wie der
+  AY im CPC-Projekt: Perioden verdoppeln), aber nur 3 Kanäle.
+- **Tastatur:** einfacher als bei CPC und 800XL: der Apple II liest ein ASCII-Zeichen
+  ($C000, Bit 7 = neu, Strobe $C010), keine Matrix. Der Viewer schickt die Tasten wie
+  im CPC-Projekt; der RP übersetzt nach dem auf der deutschen ST-Tastatur gedruckten
+  Zeichen (][+: nur Großbuchstaben). Open/Solid Apple → Alternate/Control oder
+  Joystickknöpfe.
+- **Joystick:** Apple-Paddles sind analog (Zeitglied 558, $C064–$C067 nach $C070). Der
+  digitale ST-Joystick → Paddlewerte 0 / 127 / 255; Feuer → Knopf 0 ($C061).
+- **Disketten:** `.dsk`/`.do`/`.po` (140 KB) von der SD-Karte, spurweise im RAM (35
+  Spuren, je Spur 16 × 256 Byte oder ~6.400 Nibbles), wie der Track-Cache im
+  CPC-Projekt. `.nib` und `.woz` später. Dateimenü (F10), Autostart per Boot von
+  Laufwerk 1. Schreiben später.
+
+## 4. Speicher (Schätzung, in Phase 0 messen)
+
+- RAM 192 KB bis zum Cartridge-Fenster (0x20030000). Template mit Puffern, Stacks,
+  `commRing` 16 KB: im CPC-Projekt blieben neben den 64 KB CPC-RAM rund 12 KB frei.
+- Apple ][+: 48 KB RAM + 16 KB Language Card = 64 KB, ROMs (12 KB + 256 Byte P5 + 2 KB
+  Zeichensatz) in den Flash (wie `cpcroms.c`), eine Diskettenspur ~6,5 KB.
+- //e: +64 KB Zusatzspeicher – auf dem RP2040 nur mit SD-Auslagerung.
+
+## 5. Phasenplan (Vorschlag, wie im CPC-Projekt)
+
+0. **Machbarkeit:** Kern als Submodul auf core 1, ROMs von SD in Flash, Messung im
+   Setup-Menü (fps, Last), Textbildschirm erkennen und im Menü zeigen, Host-Test auf
+   dem PC (`tools/host/`, Muster aus dem CPC-Projekt). Entscheidung Kern und Takt.
+1. **Bild zum ST:** Umwandlung Text/Lo-Res/Hi-Res → Bitplanes auf core 0
+   (Inter-Core-FIFO, Zeilenstempel), Viewer aus dem CPC-Projekt bei 60 Hz.
+2. **Tastatur und Joystick.**
+3. **Disketten** (.dsk/.do/.po, nur lesen) mit Dateimenü.
+4. **Ton** (Lautsprecher, siehe Abschnitt 3).
+5. **Release v0.1.0** in den Test-Kanal des Stores (Katalog `volkerm25/sidecartridge-apps`,
+   `apps-test.json`, wie der CPC).
+
+## 6. Gelernte Lektionen aus den Nachbarprojekten
+
+- **Nichts von Apple ausliefern:** ROMs nie ins Repo oder in die Firmware; von der
+  SD-Karte laden und in den Flash schreiben (CPC: `cpcroms.c`, Bereich am oberen Ende
+  von `ROM_TEMP`).
+- **Kern nie im Submodul ändern:** Patchskript (`rp/src/cpc/patch_fdc.cmake`) oder
+  `-Wl,--wrap`.
+- **RAM-Klippe:** der 16-KB-ausgerichtete `commRing` springt, sobald `.data` über
+  eine 16-KB-Grenze wächst; heißen Code bewusst in den RAM (`.time_critical.*`), den
+  großen CPU-Kern im Flash lassen (`rp/src/memmap_rp.ld` im CPC-Projekt).
+- **Bildumwandlung auf core 0** aus dem FIFO-Interrupt, mit Tabellen (Byte →
+  Bitplane-Bits), nur geänderte Zeilen zum ST (Zeilenstempel); der Viewer
+  (`target/atarist/src/userfw.s`) läuft aus dem ST-RAM, kopiert nur gestempelte Zeilen,
+  setzt Auflösung und Palette im VBL, nimmt den ACIA-Interrupt für die Tastatur
+  (in den ersten 50 VBLs an TOS durchgereicht), schreibt die YM-Register im VBL.
+- **Interrupts im Viewer:** Handler, die Timer B nicht aufhalten dürfen, auf IPL 5
+  senken; TOS' Timer C (200 Hz) läuft sonst auf IPL 6 (CPC v0.3.2).
+- **Flash schreiben** nur mit gestopptem core 1 (er läuft aus dem Flash).
+- **Kein Debug-Probe, keine serielle Konsole:** Diagnose über das Setup-Menü (im CPC
+  Befehl `C`). `make build`, dann `make upload launch`, sobald der Nutzer
+  „Booster läuft“ sagt. „Request refused“ (HTTP 400) vom Booster: SD-Karte fehlt, der
+  Katalog steht nicht auf Development, oder die DEV APP ist nicht installiert.
+- **Messen statt vermuten:** Host-Test auf dem PC gegen einen Referenzemulator,
+  SysTick-Messung auf dem Gerät.

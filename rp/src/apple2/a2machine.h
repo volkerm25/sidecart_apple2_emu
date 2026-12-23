@@ -1,0 +1,71 @@
+/**
+ * File: a2machine.h
+ * Description: An Apple ][+ with 48 KB of RAM and a 16 KB Language Card,
+ * around the 6502 of the Reload emulator (third_party/reload-emulator,
+ * src/chips/mos6502cpu.h, never edited). Plain C without the Pico SDK, so
+ * tools/host builds it for the PC too.
+ * License: GPL v3
+ *
+ * Emulated so far: the keyboard latch ($C000/$C010), the speaker ($C030,
+ * counted), the video switches ($C050-$C057) and the Language Card
+ * ($C080-$C08F). No slots, paddles or buttons yet: their addresses read
+ * whatever was last on the bus.
+ */
+
+#ifndef A2MACHINE_H
+#define A2MACHINE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// An NTSC frame: 262 lines of 65 cycles at 1.0205 MHz, 59.92 per second.
+#define A2MACHINE_CYCLES_PER_FRAME 17030
+#define A2MACHINE_FRAME_US 16688
+
+// The ROM at $D000-$FFFF (Applesoft and the Autostart Monitor).
+#define A2MACHINE_ROM_SIZE 0x3000
+
+// Video switches, as a2machine_videoMode returns them.
+#define A2MACHINE_VIDEO_TEXT 0x01
+#define A2MACHINE_VIDEO_MIXED 0x02
+#define A2MACHINE_VIDEO_PAGE2 0x04
+#define A2MACHINE_VIDEO_HIRES 0x08
+
+typedef struct {
+  uint16_t pc;
+  uint8_t a, x, y, s, p;
+} A2MachineRegs;
+
+// Power on with the ROM (A2MACHINE_ROM_SIZE bytes; it must stay valid).
+void a2machine_init(const uint8_t *rom);
+
+// The RESET key: the 6502 restarts, memory and the Language Card stay.
+void a2machine_reset(void);
+
+// Emulate one frame (A2MACHINE_CYCLES_PER_FRAME cycles).
+void a2machine_frame(void);
+
+// The keyboard: true while the last key has not been taken ($C010), so the
+// next one would overwrite it. a2machine_key latches an ASCII code.
+bool a2machine_keyPending(void);
+void a2machine_key(uint8_t ascii);
+
+void a2machine_getRegs(A2MachineRegs *regs);
+uint8_t a2machine_videoMode(void);
+
+// Speaker clicks ($C030 accesses) since power on.
+uint32_t a2machine_speakerClicks(void);
+
+// Row (0-23) of the text page on display as ASCII, inverse and flashing
+// characters as normal ones: 40 characters and a terminating zero.
+void a2machine_getTextRow(int row, char text[41]);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // A2MACHINE_H

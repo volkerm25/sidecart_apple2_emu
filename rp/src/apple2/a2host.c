@@ -1,0 +1,114 @@
+/**
+ * File: a2host.c
+ * Description: Runs the Apple ][+ on core 1 (see a2host.h): paces the core
+ * to the Apple's frame rate, measures how long frames take, and types what
+ * core 0 queues.
+ * License: GPL v3
+ */
+
+#include "a2host.h"
+
+#include "a2roms.h"
+#include "pico/multicore.h"
+#include "pico/stdlib.h"
+
+// Written by core 1 only, read by core 0.
+static volatile bool hostRunning = false;
+static volatile uint32_t frameCount = 0;
+static volatile uint32_t lastWindowUs = 0;
+static volatile uint32_t busyWindowUs = 0;
+static volatile uint32_t worstFrameUs = 0;
+
+// Keys to type: core 0 writes at typeHead, core 1 reads at typeTail.
+#define TYPE_QUEUE_SIZE 64  // a power of two
+static char typeQueue[TYPE_QUEUE_SIZE];
+static volatile uint32_t typeHead = 0;
+static volatile uint32_t typeTail = 0;
+
+static void typeNextKey(void) {
+  uint32_t tail = typeTail;
+  if (tail == typeHead || a2machine_keyPending()) return;
+  __dmb();  // the key was written before typeHead moved
+  a2machine_key((uint8_t)typeQueue[tail % TYPE_QUEUE_SIZE]);
+  typeTail = tail + 1;
+}
+
+// Measure the frame just emulated, then wait until its time is up. A core
+// that falls more than a frame behind starts afresh instead of racing to
+// catch up.
+static void endFrame(uint32_t frameStartUs, uint32_t *nextFrameUs,
+                     uint32_t *windowStartUs, uint32_t *busyUs) {
+  uint32_t now = time_us_32();
+  uint32_t busy = now - frameStartUs;
+  *busyUs += busy;
+  uint32_t frames = frameCount + 1;
+  frameCount = frames;
+  // The first window includes the start of the firmware; skip it.
+  if (frames > A2HOST_WINDOW_FRAMES && busy > worstFrameUs) {
+    worstFrameUs = busy;
+  }
+  if ((frames % A2HOST_WINDOW_FRAMES) == 0) {
+    lastWindowUs = now - *windowStartUs;
+    *windowStartUs = now;
+    busyWindowUs = *busyUs;
+    *busyUs = 0;
+  }
+  *nextFrameUs += A2MACHINE_FRAME_US;
+  if ((int32_t)(*nextFrameUs - now) < -(int32_t)A2MACHINE_FRAME_US) {
+    *nextFrameUs = now;
+  }
+  while ((int32_t)(*nextFrameUs - time_us_32()) > 0) {
+    tight_loop_contents();
+  }
+}
+
+static void core1Main(void) {
+  uint32_t windowStartUs = time_us_32();
+  uint32_t nextFrameUs = windowStartUs;
+  uint32_t busyUs = 0;
+  hostRunning = true;
+  while (true) {
+    typeNextKey();
+    uint32_t frameStartUs = time_us_32();
+    a2machine_frame();
+    endFrame(frameStartUs, &nextFrameUs, &windowStartUs, &busyUs);
+  }
+}
+
+bool a2host_start(void) {
+  const uint8_t *rom = a2roms_load();
+  if (rom == NULL) return false;
+  a2machine_init(rom);
+  multicore_launch_core1(core1Main);
+  return true;
+}
+
+void a2host_stop(void) {
+  multicore_reset_core1();
+  hostRunning = false;
+}
+
+void a2host_type(const char *text) {
+  uint32_t head = typeHead;
+  for (; *text != '\0'; text++) {
+    if (head - typeTail >= TYPE_QUEUE_SIZE) break;
+    char ch = *text;
+    if (ch == '\n') ch = '\r';
+    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+    typeQueue[head % TYPE_QUEUE_SIZE] = ch;
+    head++;
+  }
+  __dmb();
+  typeHead = head;
+}
+
+void a2host_getStats(A2HostStats *stats) {
+  stats->running = hostRunning;
+  stats->frames = frameCount;
+  stats->lastWindowUs = lastWindowUs;
+  stats->busyWindowUs = busyWindowUs;
+  stats->worstFrameUs = worstFrameUs;
+  a2machine_getRegs(&stats->regs);
+  stats->video = a2machine_videoMode();
+  stats->speakerClicks = a2machine_speakerClicks();
+}

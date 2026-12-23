@@ -25,6 +25,11 @@ MEMORY
 {
     FLASH(rx) : ORIGIN = 0x10000000, LENGTH = 1024k  /* The first 1024kb available */
     ROM_TEMP(rw) : ORIGIN = 0x10100000, LENGTH = 128k /* Store the 128KB ROM loaded here */
+    /* The Apple ][+ ROM (apple2/a2roms.c), copied from the SD card: 12 KB,
+       then a 4 KB descriptor sector, the rest kept for more ROMs. The top
+       32 KB of ROM_TEMP, whose image for the ST must end below it (see the
+       ASSERT after .rom_temp). */
+    A2ROMS_FLASH(r) : ORIGIN = 0x10118000, LENGTH = 32k
 
 /* This is the default flash space for the app if you don't need room to store data */
 /*    FLASH(rx) : ORIGIN = 0x10000000, LENGTH = 1152k  The first 1152kb available */
@@ -38,6 +43,8 @@ MEMORY
     GLOBAL_CONFIG_FLASH(r): ORIGIN = 0x101FF000, LENGTH = 4K /* At the top 4KB of the Flash we have the global lookup information */
     /* The booster code must be allocated from 0x10120000 to 0x101DFFFF */
 }
+
+__a2roms_flash_start = ORIGIN(A2ROMS_FLASH);
 
 ENTRY(_entry_point)
 
@@ -78,7 +85,10 @@ SECTIONS
         /* bit of a hack right now to exclude all floating point and time critical (e.g. memset, memcpy) code from
          * FLASH ... we will include any thing excluded here in .data below by default */
         *(.init)
-        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:) .text*)
+        /* The Apple's machine and 6502 (apple2/a2machine.c, about 7 KB of
+           code and an 8 KB jump table) run for every cycle of the Apple
+           and go to RAM below, out of the 16 KB flash cache core 0 uses. */
+        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a: *a2machine.c.o) .text*)
         *(.fini)
         /* Pull all c'tors into .text */
         *crtbegin.o(.ctors)
@@ -98,7 +108,7 @@ SECTIONS
     } > FLASH
 
     .rodata : {
-        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:) .rodata*)
+        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a: *a2machine.c.o) .rodata*)
         . = ALIGN(4);
         *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.flashdata*)))
         . = ALIGN(4);
@@ -259,6 +269,8 @@ SECTIONS
         KEEP(*(.rom_temp))
         _rom_temp_end = .;
     } > ROM_TEMP
+    ASSERT(_rom_temp_end <= ORIGIN(A2ROMS_FLASH),
+           "The ST image in ROM_TEMP runs into A2ROMS_FLASH")
 
    .booster_app_flash :
     {

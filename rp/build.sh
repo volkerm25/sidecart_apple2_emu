@@ -11,7 +11,11 @@ cd ..
 
 # Install SDK needed for building
 git submodule init
-git submodule update --init --recursive
+git submodule update --init --recursive -- pico-sdk pico-extras fatfs-sdk
+# The emulator core, without its own submodules: they are its platforms'
+# libraries (its pico-sdk fork, PicoDVI, tinyusb, sokol, imgui), none of
+# which this build uses.
+git submodule update --init third_party/reload-emulator
 
 # Pin the building versions
 echo "Pinning the SDK versions..."

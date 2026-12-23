@@ -1,0 +1,58 @@
+/**
+ * File: a2host.h
+ * Description: Runs the Apple ][+ (a2machine) on core 1 of the RP2040 and
+ * reports how fast it runs.
+ * License: GPL v3
+ */
+
+#ifndef A2HOST_H
+#define A2HOST_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "a2machine.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Speed figures, measured on core 1 over windows of A2HOST_WINDOW_FRAMES
+// emulated frames (one second). The core is paced to the Apple's frame
+// rate; "busy" is the time it spends emulating, the rest it waits.
+#define A2HOST_WINDOW_FRAMES 60
+
+typedef struct {
+  bool running;           // core 1 has been started
+  uint32_t frames;        // frames emulated since the start
+  uint32_t lastWindowUs;  // duration of the last complete window
+  uint32_t busyWindowUs;  // time spent emulating in the last window
+  uint32_t worstFrameUs;  // longest a single frame took to emulate so far
+  A2MachineRegs regs;     // the 6502 now (read while core 1 runs)
+  uint8_t video;          // A2MACHINE_VIDEO_*
+  uint32_t speakerClicks;
+} A2HostStats;
+
+// Bring the ROM from the SD card (a2roms), power the Apple on and start
+// emulating it on core 1. Call once. False, with nothing started, when
+// there is no usable ROM (a2roms_status says why).
+bool a2host_start(void);
+
+// Hold core 1 in reset. Call before anything that writes the flash or
+// leaves this app: core 1 executes from flash (XIP), which a flash write
+// takes away, and a jump to Booster does not reset core 1.
+void a2host_stop(void);
+
+// Core 0: type text on the Apple's keyboard, a key each time the Apple has
+// taken the last one. '\n' is RETURN; lower case becomes upper case (the
+// ][+ has none). What does not fit in the queue is dropped.
+void a2host_type(const char *text);
+
+// A copy of the current speed figures.
+void a2host_getStats(A2HostStats *stats);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // A2HOST_H

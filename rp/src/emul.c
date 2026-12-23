@@ -9,8 +9,12 @@
 #include "emul.h"
 
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 // inclusw in the C file to avoid multiple definitions
+#include "a2host.h"
+#include "a2roms.h"
 #include "aconfig.h"
 #include "chandler.h"
 #include "commemul.h"
@@ -21,6 +25,7 @@
 #include "display.h"
 #include "ff.h"
 #include "gconfig.h"
+#include "hardware/clocks.h"
 #include "memfunc.h"
 #include "network.h"
 #include "pico/stdlib.h"
@@ -57,6 +62,9 @@ static void cmdGet(const char *arg);
 static void cmdPutInt(const char *arg);
 static void cmdPutBool(const char *arg);
 static void cmdPutString(const char *arg);
+static void cmdApple(const char *arg);
+static void cmdType(const char *arg);
+static void emul_factoryReset(void);
 
 // Command table
 static const Command commands[] = {
@@ -64,6 +72,8 @@ static const Command commands[] = {
     {"h", cmdHelp},
     {"e", cmdExit},
     {"f", cmdFirmware},
+    {"a", cmdApple},
+    {"type", cmdType},
     {"x", cmdBooster},
     {"?", cmdHelp},
     {"s", cmdSettings},
@@ -148,10 +158,16 @@ static void __not_in_flash_func(emul_pollTick)(void) {
 static bool resetDeviceAtBoot = true;
 
 static void showTitle() {
-  term_printString(
-      "\x1B"
-      "E"
-      "Microfirmware test app - " RELEASE_VERSION "\n");
+  // The running clock and voltage, so it is obvious which build is on the
+  // device while the clock is being qualified.
+  char title[TERM_SCREEN_SIZE_X + 8];
+  snprintf(title, sizeof(title),
+           "\x1B"
+           "E"
+           "Apple II test - %s - %lu MHz %s\n",
+           RELEASE_VERSION, (unsigned long)(clock_get_hz(clk_sys) / 1000000),
+           VOLTAGE_VALUES[RP2040_VOLTAGE]);
+  term_printString(title);
 }
 
 // What the ST told this RP at its boot: its hello, then its machine (the _MCH
@@ -208,10 +224,14 @@ static void menu(void) {
   showTitle();
   term_printString("\n");
   term_printString("[S]ettings     | [F]irmware launch\n");
-  term_printString("[E]xit desktop | [X] Back to Booster\n\n");
+  term_printString("[E]xit desktop | [X] Back to Booster\n");
+  term_printString("[A]pple II status\n\n");
   atariLine(atariLineShown, sizeof(atariLineShown));
   term_printString(atariLineShown);
   term_printString("\n");
+  char romLine[TERM_SCREEN_SIZE_X + 2];
+  snprintf(romLine, sizeof(romLine), "Apple ROM : %s\n", a2roms_status());
+  term_printString(romLine);
 
   // Display network information
   term_printNetworkInfo();
@@ -224,6 +244,67 @@ static void menu(void) {
 
 // Command handlers
 void cmdMenu(const char *arg) { menu(); }
+
+// The Apple II speed test: raw speed of the emulator on core 1, and 16 rows
+// of its text screen from the row in arg (default 0), to show that it booted.
+// Enter 'a' again to refresh, 'm' for the menu.
+void cmdApple(const char *arg) {
+  menuScreenActive = false;
+  A2HostStats st;
+  a2host_getStats(&st);
+  char line[TERM_SCREEN_SIZE_X + 8];
+  showTitle();
+  if (!st.running) {
+    snprintf(line, sizeof(line), "Apple not running: %s\n", a2roms_status());
+    term_printString(line);
+    return;
+  }
+  // fps x10 over the last window of A2HOST_WINDOW_FRAMES frames.
+  uint32_t fps10 = st.lastWindowUs
+                       ? (uint32_t)(A2HOST_WINDOW_FRAMES * 10000000ULL /
+                                    st.lastWindowUs)
+                       : 0;
+  uint32_t busyPerFrame = st.busyWindowUs / A2HOST_WINDOW_FRAMES;
+  snprintf(line, sizeof(line), "fps %lu.%lu load %lu%% worst %lu%% F%lu\n",
+           (unsigned long)(fps10 / 10), (unsigned long)(fps10 % 10),
+           (unsigned long)(busyPerFrame * 100 / A2MACHINE_FRAME_US),
+           (unsigned long)(st.worstFrameUs * 100 / A2MACHINE_FRAME_US),
+           (unsigned long)st.frames);
+  term_printString(line);
+  snprintf(line, sizeof(line), "busy %lu us/frame (worst %lu)\n",
+           (unsigned long)busyPerFrame, (unsigned long)st.worstFrameUs);
+  term_printString(line);
+  snprintf(line, sizeof(line), "PC %04X A %02X X %02X Y %02X S %02X P %02X\n",
+           st.regs.pc, st.regs.a, st.regs.x, st.regs.y, st.regs.s, st.regs.p);
+  term_printString(line);
+  snprintf(line, sizeof(line), "video %s%s%s%s, %lu clicks\n",
+           (st.video & A2MACHINE_VIDEO_TEXT) ? "TEXT" : "GR",
+           (st.video & A2MACHINE_VIDEO_MIXED) ? " MIXED" : "",
+           (st.video & A2MACHINE_VIDEO_PAGE2) ? " PAGE2" : "",
+           (st.video & A2MACHINE_VIDEO_HIRES) ? " HIRES" : "",
+           (unsigned long)st.speakerClicks);
+  term_printString(line);
+  int first = atoi(arg);
+  if (first < 0 || first > 8) first = 0;
+  for (int row = first; row < first + 16; row++) {
+    char text[41];
+    a2machine_getTextRow(row, text);
+    text[39] = '\0';  // keep the terminal from wrapping
+    snprintf(line, sizeof(line), "%s\n", text);
+    term_printString(line);
+  }
+  term_printString("[A] refresh [A 8] lower rows [M] menu\n");
+}
+
+// Type the argument on the Apple's keyboard, then RETURN. The Apple takes a
+// key per frame, so 'a' shows the result a moment later.
+void cmdType(const char *arg) {
+  menuScreenActive = false;
+  char text[TERM_SCREEN_SIZE_X + 2];
+  snprintf(text, sizeof(text), "%s\n", arg);
+  a2host_type(text);
+  term_printString("Typed. [A] shows the Apple's screen.\n");
+}
 
 void cmdHelp(const char *arg) {
   menuScreenActive = false;
@@ -284,13 +365,22 @@ void cmdPrint(const char *arg) {
   term_cmdPrint(arg);
 }
 
+// SELECT held 10 s: erase the global settings and restart. Core 1 must not
+// run from flash while the settings sector is erased.
+static void emul_factoryReset(void) {
+  a2host_stop();
+  reset_deviceAndEraseFlash();
+}
+
 void cmdSave(const char *arg) {
   menuScreenActive = false;
+  a2host_stop();  // flash write: core 1 must not run from flash
   term_cmdSave(arg);
 }
 
 void cmdErase(const char *arg) {
   menuScreenActive = false;
+  a2host_stop();  // flash write: core 1 must not run from flash
   term_cmdErase(arg);
 }
 
@@ -502,7 +592,7 @@ void emul_start() {
   // and the RP restarts into Booster, which then clears every app's settings.
   select_configure();
   select_setResetCallback(reset_device);
-  select_setLongResetCallback(reset_deviceAndEraseFlash);
+  select_setLongResetCallback(emul_factoryReset);
 
   // 5. Init the sd card
   // Most of the apps or microfirmwares will need to read and write files
@@ -519,7 +609,7 @@ void emul_start() {
   static FATFS fsys;
   SettingsConfigEntry *folder =
       settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_FOLDER);
-  char *folderName = "/test";  // MODIFY THIS TO YOUR FOLDER NAME
+  char *folderName = A2_FOLDER;
   if (folder == NULL) {
     DPRINTF("FOLDER not found in the configuration. Using default value\n");
   } else {
@@ -554,6 +644,11 @@ void emul_start() {
   SettingsConfigEntry *wifiMode =
       settings_find_entry(gconfig_getContext(), PARAM_WIFI_MODE);
   wifi_mode_t wifiModeValue = WIFI_MODE_STA;
+#if defined(A2_NO_WIFI) && (A2_NO_WIFI != 0)
+  // The emulator leaves Wi-Fi off: no RAM for lwIP's buffers, and no
+  // network traffic competing with the emulator for the flash cache.
+  wifiMode = NULL;
+#endif
   if (wifiMode == NULL) {
     DPRINTF("No WiFi mode found in the settings. No initializing.\n");
   } else {
@@ -595,6 +690,11 @@ void emul_start() {
       DPRINTF("WiFi mode is AP. No initializing.\n");
     }
   }
+
+  // Start the Apple on core 1, if the SD card or the flash has its ROM.
+  // Before the menu, which shows what the ROM loader found (and
+  // a2roms_status why it did not start).
+  (void)a2host_start();
 
   // 7. Now complete the terminal emulator initialization
   // The terminal emulator is used to interact with the user to configure the
@@ -681,6 +781,8 @@ void emul_start() {
     // Reset the device
     reset_device();
   } else {
+    // Core 1 must not run from flash during the write, nor survive the jump.
+    a2host_stop();
     // Before jumping to the booster app, let's clean the settings
     // Set emulation mode to 255 (setup menu)
     settings_put_integer(aconfig_getContext(), ACONFIG_PARAM_MODE,

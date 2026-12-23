@@ -110,6 +110,17 @@ add_subdirectory(u8g2)
 # Tell CMake where to find other source code
 add_subdirectory(${FATFS_SDK_PATH}/src build)
   
+# System clock and core voltage, overridable from the environment of
+# build.sh: RP_CLOCK_KHZ=250000 RP_VOLTAGE=VREG_VOLTAGE_1_15 ./build.sh ...
+if(DEFINED ENV{RP_CLOCK_KHZ} AND NOT "$ENV{RP_CLOCK_KHZ}" STREQUAL "")
+    add_compile_definitions(RP2040_CLOCK_FREQ_KHZ=$ENV{RP_CLOCK_KHZ})
+    message(STATUS "System clock override: $ENV{RP_CLOCK_KHZ} kHz")
+endif()
+if(DEFINED ENV{RP_VOLTAGE} AND NOT "$ENV{RP_VOLTAGE}" STREQUAL "")
+    add_compile_definitions(RP2040_VOLTAGE=$ENV{RP_VOLTAGE})
+    message(STATUS "Core voltage override: $ENV{RP_VOLTAGE}")
+endif()
+
 # Tell CMake where to find the executable source file
 add_executable(${PROJECT_NAME} 
         main.c
@@ -143,6 +154,20 @@ target_sources(${PROJECT_NAME} PRIVATE
 
 # Create map/bin/hex/uf2 files
 pico_add_extra_outputs(${PROJECT_NAME})
+
+# Apple ][+ emulator: the machine, its ROM and core 1 in apple2/, around the
+# 6502 of the Reload emulator (third_party/reload-emulator, never edited in
+# place; only src/chips/mos6502cpu.h is used, included by a2machine.c).
+set(RELOAD_SRC ${CMAKE_CURRENT_LIST_DIR}/../../third_party/reload-emulator/src)
+target_sources(${PROJECT_NAME} PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/apple2/a2machine.c
+    ${CMAKE_CURRENT_LIST_DIR}/apple2/a2roms.c
+    ${CMAKE_CURRENT_LIST_DIR}/apple2/a2host.c)
+set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/apple2/a2machine.c
+    PROPERTIES INCLUDE_DIRECTORIES "${RELOAD_SRC}")
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apple2)
+# The emulator runs without Wi-Fi (see lwipopts.h and emul.c).
+add_compile_definitions(A2_NO_WIFI=1)
 
 # Link libraries required for the project
 target_link_libraries(${PROJECT_NAME} PRIVATE
