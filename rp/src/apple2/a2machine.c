@@ -176,6 +176,8 @@ void a2machine_getRegs(A2MachineRegs *regs) {
 
 uint8_t a2machine_videoMode(void) { return video; }
 
+const uint8_t *a2machine_ram(void) { return ram; }
+
 uint32_t a2machine_speakerClicks(void) { return speakerClicks; }
 
 void a2machine_getTextRow(int row, char text[41]) {

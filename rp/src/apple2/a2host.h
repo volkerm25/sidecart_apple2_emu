@@ -48,6 +48,9 @@ void a2host_stop(void);
 // ][+ has none). What does not fit in the queue is dropped.
 void a2host_type(const char *text);
 
+// Frames the Apple has finished since the start (core 0).
+uint32_t a2host_frames(void);
+
 // A copy of the current speed figures.
 void a2host_getStats(A2HostStats *stats);
 

@@ -15,6 +15,7 @@
 // inclusw in the C file to avoid multiple definitions
 #include "a2host.h"
 #include "a2roms.h"
+#include "a2screen.h"
 #include "aconfig.h"
 #include "chandler.h"
 #include "commemul.h"
@@ -245,7 +246,7 @@ static void menu(void) {
 // Command handlers
 void cmdMenu(const char *arg) { menu(); }
 
-// The Apple II speed test: raw speed of the emulator on core 1, and 16 rows
+// The Apple II speed test: raw speed of the emulator on core 1, and 15 rows
 // of its text screen from the row in arg (default 0), to show that it booted.
 // Enter 'a' again to refresh, 'm' for the menu.
 void cmdApple(const char *arg) {
@@ -277,6 +278,12 @@ void cmdApple(const char *arg) {
   snprintf(line, sizeof(line), "PC %04X A %02X X %02X Y %02X S %02X P %02X\n",
            st.regs.pc, st.regs.a, st.regs.x, st.regs.y, st.regs.s, st.regs.p);
   term_printString(line);
+  A2ScreenStats scr;
+  a2screen_getStats(&scr);
+  snprintf(line, sizeof(line), "screen %lu us %lu lines (worst %lu us)\n",
+           (unsigned long)scr.lastUs, (unsigned long)scr.lastLines,
+           (unsigned long)scr.worstUs);
+  term_printString(line);
   snprintf(line, sizeof(line), "video %s%s%s%s, %lu clicks\n",
            (st.video & A2MACHINE_VIDEO_TEXT) ? "TEXT" : "GR",
            (st.video & A2MACHINE_VIDEO_MIXED) ? " MIXED" : "",
@@ -285,15 +292,15 @@ void cmdApple(const char *arg) {
            (unsigned long)st.speakerClicks);
   term_printString(line);
   int first = atoi(arg);
-  if (first < 0 || first > 8) first = 0;
-  for (int row = first; row < first + 16; row++) {
+  if (first < 0 || first > 9) first = 0;
+  for (int row = first; row < first + 15; row++) {
     char text[41];
     a2machine_getTextRow(row, text);
     text[39] = '\0';  // keep the terminal from wrapping
     snprintf(line, sizeof(line), "%s\n", text);
     term_printString(line);
   }
-  term_printString("[A] refresh [A 8] lower rows [M] menu\n");
+  term_printString("[A] refresh [A 9] lower rows [M] menu\n");
 }
 
 // Type the argument on the Apple's keyboard, then RETURN. The Apple takes a
@@ -552,6 +559,12 @@ void emul_start() {
   }
 #endif
 
+  // The Apple's picture area and a new boot number, before the ST can read
+  // the window: a viewer left running on the ST sees the number change and
+  // resets the ST into the menu.
+  a2screen_init();
+  a2screen_publishBootId();
+
   // Initialize the cartridge ROM4 read engine. ROM4 reads are served entirely
   // by chained DMAs feeding the PIO TX FIFO — no CPU/IRQ involvement.
   // Without this engine the cartridge image is unreadable from the m68k,
@@ -723,6 +736,8 @@ void emul_start() {
     // Drain the ROM3 command ring and dispatch to the registered callbacks on
     // every pass: the ST spins on its answer, so the loop never waits.
     chandler_loop();
+    // Once per Apple frame: its picture into the window for the viewer.
+    a2screen_poll();
     if (chandler_consumeStBoot()) {
       // A new ST session: nothing typed before the reset carries over, and
       // the ST gets a freshly drawn menu.

@@ -1,0 +1,74 @@
+/**
+ * File: a2screen.h
+ * Description: Turns the Apple's picture into an ST low-resolution screen
+ * in the cartridge window (layout in a2window.h), from which the ST copies
+ * the lines that changed.
+ * License: GPL v3
+ *
+ * Lines: the Apple's 192, each 280 pixels from ST pixel 20 on; the viewer
+ * puts them on ST lines 4 to 195. Text (40 x 24, 7 x 8 dots from the
+ * character ROM, inverse below $40, flashing at $40-$7F), lo-res (40 x 48
+ * blocks, 16 colours) and hi-res (280 x 192; a dot next to a lit one is
+ * white, a lone one violet, green, blue or orange by its column and its
+ * byte's bit 7, and a gap of one dot between two lone dots takes their
+ * colour), and the mixed mode's four text rows at the bottom.
+ *
+ * Colours: the ST palette is fixed, entry n is the Apple's lo-res colour n
+ * (0 black, the ST's border too, 15 white); hi-res uses 3 violet, 6 blue,
+ * 9 orange and 12 green, which are the same NTSC hues.
+ *
+ * Changes: each line's 40 source bytes, its kind and, for text with
+ * flashing characters, the flash phase are hashed; only a line whose hash
+ * changed is converted and stamped.
+ *
+ * Protocol: the ST keeps, per screen buffer of its own, the FRAME value it
+ * last copied, and copies a line again when (int16_t)(stamp - copied) > 0.
+ * A line changed while the ST copies it carries a stamp newer than the
+ * FRAME the ST read before copying, so the ST takes it again on its next
+ * pass.
+ */
+
+#ifndef A2SCREEN_H
+#define A2SCREEN_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Clear the screen area, publish the palette, mark every line as changed.
+// Call before the ST can read the window.
+void a2screen_init(void);
+
+// The character ROM (A2ROMS_CHAR_SIZE bytes) for text; NULL draws text
+// lines black.
+void a2screen_setCharRom(const uint8_t *charRom);
+
+// Convert the lines that changed, from the Apple's RAM and video switches
+// as they are now; appleFrame (the Apple's frame count) times the flashing.
+// Returns the number of lines converted.
+int a2screen_update(uint32_t appleFrame);
+
+#ifndef A2_HOST_TEST
+// Pick a new boot number for the window (see a2window.h). Call before the
+// ST can read the window.
+void a2screen_publishBootId(void);
+
+// Core 0's main loop: convert once per frame the Apple finished.
+void a2screen_poll(void);
+
+typedef struct {
+  uint32_t lastUs;      // the last conversion
+  uint32_t worstUs;     // the longest so far
+  uint32_t lastLines;   // lines it converted
+  uint32_t updates;     // conversions so far
+} A2ScreenStats;
+void a2screen_getStats(A2ScreenStats *stats);
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // A2SCREEN_H

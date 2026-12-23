@@ -1,0 +1,50 @@
+/**
+ * File: a2window.h
+ * Description: The emulator's part of the cartridge window, which the ST
+ * reads at $FA0000 + offset. Mirrored in target/atarist/src/userfw.s.
+ * License: GPL v3
+ *
+ *   SCREEN   30720 B  the Apple's 192 lines as ST low-resolution lines
+ *   FRAME        2 B  number of the last finished frame (counts up, wraps)
+ *   PALETTE     32 B  the 16 ST palette words
+ *   STAMPS     384 B  per line: number of the frame that last changed it
+ *   BOOT_ID      2 B  a number the RP picks at each boot, never 0
+ *
+ * The ST never writes back. See a2screen.h for the screen protocol. The
+ * viewer notes BOOT_ID at its start: when it changes (the RP restarted,
+ * SELECT) it resets the ST into the setup menu.
+ */
+
+#ifndef A2WINDOW_H
+#define A2WINDOW_H
+
+#include <stdint.h>
+
+#ifdef A2_HOST_TEST
+// The PC test (tools/host) keeps the window in an array of its own.
+#define CHANDLER_APP_FREE_OFFSET 0x2300
+extern uint8_t a2test_window[];
+#define A2WINDOW_BASE a2test_window
+#else
+#include "chandler.h"
+#include "constants.h"
+#define A2WINDOW_BASE ((uint8_t *)&__rom_in_ram_start__)
+#endif
+
+#define A2WINDOW_LINES 192
+#define A2WINDOW_LINE_BYTES 160
+#define A2WINDOW_SCREEN_SIZE (A2WINDOW_LINES * A2WINDOW_LINE_BYTES)
+
+#define A2WINDOW_SCREEN_OFFSET CHANDLER_APP_FREE_OFFSET
+#define A2WINDOW_FRAME_OFFSET (A2WINDOW_SCREEN_OFFSET + A2WINDOW_SCREEN_SIZE)
+#define A2WINDOW_PALETTE_OFFSET (A2WINDOW_FRAME_OFFSET + 2)
+#define A2WINDOW_STAMPS_OFFSET (A2WINDOW_PALETTE_OFFSET + 32)
+#define A2WINDOW_BOOT_ID_OFFSET (A2WINDOW_STAMPS_OFFSET + 2 * A2WINDOW_LINES)
+#define A2WINDOW_END_OFFSET (A2WINDOW_BOOT_ID_OFFSET + 2)
+
+// The ROM4 engine serves each 16-bit halfword of ROM_IN_RAM as one m68k
+// word, so a native uint16_t store is the word the ST reads.
+#define A2WINDOW_WORDS(offset) \
+  ((volatile uint16_t *)(A2WINDOW_BASE + (offset)))
+
+#endif  // A2WINDOW_H

@@ -5,11 +5,16 @@
  * License: GPL v3
  *
  *   a2test                          self-test with a built-in program
- *   a2test <rom> [frames] [text]    run an Apple ][+ ROM, type text (a
- *                                   newline is a RETURN), print the screen
+ *   a2test <rom> [frames] [text] [out.ppm] [char.rom]
+ *                                   run an Apple ][+ ROM, type text (a
+ *                                   newline is a RETURN), print the screen;
+ *                                   with out.ppm convert the picture
+ *                                   (a2screen) and write it as the ST would
+ *                                   show it, 320 x 200
  *
- * <rom> is the 12 KB image of $D000-$FFFF, or 16 KB of $C000-$FFFF. Apple's
- * ROMs are not part of this repository.
+ * <rom> is the 12 KB image of $D000-$FFFF, or 16 KB of $C000-$FFFF;
+ * char.rom the 2 KB video ROM. Apple's ROMs are not part of this
+ * repository.
  */
 
 #include <stdio.h>
@@ -18,8 +23,14 @@
 #include <time.h>
 
 #include "a2machine.h"
+#include "a2screen.h"
+#include "a2window.h"
 
 static uint8_t rom[A2MACHINE_ROM_SIZE];
+static uint8_t charRom[0x800];
+
+// The cartridge window, as a2window.h expects it for the host test.
+uint8_t a2test_window[0x10000];
 
 // The self-test program at $FF00, written for this test (no Apple code): it
 // copies a routine to $0300 and calls it there (once the Language Card's
@@ -85,6 +96,39 @@ static double run(int frames, const char *text) {
   return (double)(clock() - t0) * 1e6 / CLOCKS_PER_SEC / frames;
 }
 
+// Write the window as the ST shows it: palette, then the 192 lines of
+// bitplanes on ST lines 4 to 195 of a 320 x 200 picture.
+static int writePicture(const char *path) {
+  FILE *f = fopen(path, "wb");
+  if (f == NULL) {
+    perror(path);
+    return 1;
+  }
+  const volatile uint16_t *pal = A2WINDOW_WORDS(A2WINDOW_PALETTE_OFFSET);
+  fprintf(f, "P6\n320 200\n255\n");
+  for (int y = 0; y < 200; y++) {
+    int line = y - 4;
+    for (int x = 0; x < 320; x++) {
+      int c = 0;
+      if (line >= 0 && line < A2WINDOW_LINES) {
+        const volatile uint16_t *w = A2WINDOW_WORDS(
+            A2WINDOW_SCREEN_OFFSET + line * A2WINDOW_LINE_BYTES + (x / 16) * 8);
+        int bit = 15 - (x & 15);
+        for (int plane = 0; plane < 4; plane++) {
+          c |= ((w[plane] >> bit) & 1) << plane;
+        }
+      }
+      uint16_t rgb = pal[c];
+      uint8_t px[3] = {(uint8_t)(((rgb >> 8) & 7) * 255 / 7),
+                       (uint8_t)(((rgb >> 4) & 7) * 255 / 7),
+                       (uint8_t)((rgb & 7) * 255 / 7)};
+      fwrite(px, 1, 3, f);
+    }
+  }
+  fclose(f);
+  return 0;
+}
+
 static int check(const char *what, bool ok) {
   printf("%s: %s\n", ok ? "PASS" : "FAIL", what);
   return ok ? 0 : 1;
@@ -134,7 +178,18 @@ int main(int argc, char **argv) {
   int frames = argc > 2 ? atoi(argv[2]) : 120;
   const char *text = argc > 3 ? argv[3] : NULL;
 
+  if (argc > 5) {
+    FILE *c = fopen(argv[5], "rb");
+    if (c == NULL || fread(charRom, 1, sizeof(charRom), c) != sizeof(charRom)) {
+      fprintf(stderr, "%s: want 2048 bytes\n", argv[5]);
+      return 1;
+    }
+    fclose(c);
+  }
+
   a2machine_init(rom);
+  a2screen_init();
+  a2screen_setCharRom(argc > 5 ? charRom : NULL);
   // A second to boot first: the Monitor's reset routine clears the keyboard
   // strobe, so a key typed meanwhile is lost, as on the real machine.
   run(60, NULL);
@@ -147,5 +202,14 @@ int main(int argc, char **argv) {
          r.pc, r.a, r.x, r.y, r.s, r.p, a2machine_videoMode(),
          (unsigned)a2machine_speakerClicks());
   printScreen();
+  if (argc > 4) {
+    clock_t t0 = clock();
+    int lines = a2screen_update(60 + (uint32_t)frames);
+    double ms = (double)(clock() - t0) * 1e3 / CLOCKS_PER_SEC;
+    int again = a2screen_update(60 + (uint32_t)frames);
+    printf("converted %d lines in %.2f ms on this PC; unchanged after: %d\n",
+           lines, ms, again);
+    return writePicture(argv[4]);
+  }
   return 0;
 }

@@ -94,6 +94,30 @@ P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei stat
   Bei 225 MHz wären es rechnerisch ~60 % – ob der Takt sinken kann, wird mit Bild
   und Disk II neu gemessen.
 
+## 2b. Phase 1 (erledigt 2026-12-23, auf dem Gerät getestet)
+
+- `rp/src/apple2/a2window.h`: Fensteraufbau ab `APP_FREE` – Bild 192 Zeilen × 160 Byte
+  (30.720), Bildzähler, Palette (16 Wörter), 192 Zeilenstempel, `BOOT_ID`. Dieselben
+  Werte als `equ` in `userfw.s`.
+- `rp/src/apple2/a2screen.c` (core 0, aus der Hauptschleife, sobald core 1 ein neues
+  Bild hat): Text (Zeichensatz 341-0036, inverse, blinkend nach Bild >> 4), Lo-Res,
+  Hi-Res (NTSC-Artefaktregel, Palettenbit) und gemischter Modus → 320 Pixel →
+  4 Bitplanes, 20 Pixel Rand. Feste Palette = die 16 Lo-Res-Farben; Hi-Res nutzt
+  davon Violett, Blau, Orange, Grün, Weiß. Je Zeile ein FNV-1a-Hash der 40
+  Quellbytes: unveränderte Zeilen werden übersprungen, geänderte gestempelt.
+- `rp/src/apple2/a2roms.c`: zusätzlich der Zeichensatz (`apple2plus_char.rom` oder
+  `apple2plus.chr`, 2 KB, optional) im eigenen Flash-Sektor; Flash wird nur
+  geschrieben, wenn sich etwas unterscheidet.
+- `userfw.s`: Viewer im RAM (Low-Res, 60 Hz über `$FFFF820A`, Doppelpuffer, kopiert
+  gestempelte Zeilen, Palette aus dem Fenster), F10 zurück zum Desktop, neue
+  `BOOT_ID` (RP neu gestartet, z. B. SELECT) → ST-Reset ins Menü. Cartridge-Code
+  3.542 von 8.192 Byte.
+- Host-Test: `a2test <rom> [frames] [text] [out.ppm] [char.rom]` schreibt das Bild,
+  wie der ST es zeigt, als PPM (Text, Lo-Res-Balken, Hi-Res HCOLOR 0–7 geprüft).
+- **Gemessen auf dem Gerät:** Lo-Res-Balken, gemischter Text und Hi-Res korrekt, F10
+  und SELECT wie vorgesehen. Core 1 unverändert 59,9 fps, Last 54 % (die Umwandlung
+  läuft auf core 0). RAM nach dem 32-KB-Heap: ~7,1 KB frei.
+
 ## 3. Abbildung auf den ST
 
 - **Bild:** Apple II 280 × 192 (Text 40 × 24 mit 7 × 8 Zeichen, Lo-Res 40 × 48, Hi-Res

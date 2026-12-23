@@ -1,57 +1,325 @@
-; User firmware module
-; (C) 2026 by Diego Parrilla
+; User firmware module: Apple II picture viewer
+; (C) 2026, based on the md-microfirmware-template user firmware stub and
+; the viewer of the Amstrad CPC emulator (sidecart_cpc_emu)
 ; License: GPL v3
 ;
-; This module is the m68k-side "user firmware" that main.s hands control
-; to once the RP signals CMD_START via the cartridge sentinel. The
-; cartridge image places this file at offset $0800 (USERFW = $FA0800);
-; main.s reaches it through `rom_function: jmp USERFW`. It runs from the
-; cartridge, and is linked at offset $0800 rather than at $FA0800, so
-; everything in it must be PC-relative (`lea label(pc), a0`).
+; main.s hands control to this module once the RP signals CMD_START via the
+; cartridge sentinel (USERFW = $FA0800, reached through `rom_function: jmp
+; USERFW`). It runs from the cartridge in supervisor mode after GEMDOS init,
+; and is linked at offset $0800 rather than at $FA0800, so everything in it
+; must be PC-relative (`lea label(pc), a0`).
 ;
-; Replace this body with whatever your app needs to run on the Atari ST
-; side. Everything needed to talk to the RP is included below:
+; The RP emulates the Apple and keeps its picture in the cartridge window
+; as ST low-resolution lines, with a frame number, the palette and, per
+; line, the number of the frame that last changed it (rp/src/apple2/
+; a2window.h, a2screen.h). The ST never writes back: it draws into one of
+; two screens while the other is shown, copying only the lines whose stamp
+; is newer than the frame that screen holds ((int16)(stamp - held) > 0),
+; then shows it from the next VBL on and sets the palette. A line the RP
+; changes while it is being copied carries a stamp newer than the frame
+; number read before the pass, so it is copied again on that screen's next
+; pass.
 ;
-;   inc/sidecart_layout.s     the cartridge window (RANDOM_TOKEN_ADDR,
-;                             SHARED_VARIABLES, APP_BUFFERS_ADDR, ...) and
-;                             the command channel
-;   inc/sidecart_macros.s     send_sync / send_write_sync, and at its top
-;                             what a send keeps and what it destroys
-;   inc/sidecart_functions.s  the senders themselves (at the end of this
-;                             file, followed by the NOP tail)
+; The Apple's 192 lines go to ST lines 4 to 195; the lines above and below
+; stay black. The Shifter runs at 60 Hz, the Apple's rate, while the viewer
+; runs, and goes back to the desktop's rate when it leaves.
 ;
-; A send is `send_sync <command>, <payload bytes>` with the payload in
-; d3-d6; the RP answers with d0 = 0 and Z set. On a Mega STE, wrap each
-; send in megaste_cache_off / megaste_cache_back.
+; Keyboard: TOS keeps it. The viewer reads TOS's key buffer once a frame
+; and leaves on F10; other keys are dropped (they do not reach the Apple
+; yet).
 ;
-; Demo: this stub prints "Example firmware load..." to the GEMDOS
-; console (which lands on the Atari ST screen) and returns. The
-; cartridge is reached after GEMDOS init (CA_INIT bit 27 set in
-; main.s's header), so the Cconws trap is safe to use here.
+; SELECT restarts the RP, which takes the cartridge away for a moment and
+; then holds the setup menu. So the viewer copies itself into its RAM block
+; at the start and runs there, and notes the boot number the RP puts into
+; the window at each boot. When it changes, the viewer waits until the
+; cartridge is back, and resets the ST, which boots into the setup menu.
 
 	include inc/sidecart_layout.s
 	include inc/sidecart_macros.s
 	include inc/tos.s
 
+; Cartridge window layout, must match rp/src/apple2/a2window.h.
+VIDEO_LINES		equ 192
+VIDEO_LINE_BYTES	equ 160
+VIDEO_SCREEN_SIZE	equ VIDEO_LINES*VIDEO_LINE_BYTES
+VIDEO_SCREEN_ADDR	equ APP_FREE_ADDR
+VIDEO_FRAME_ADDR	equ VIDEO_SCREEN_ADDR+VIDEO_SCREEN_SIZE
+VIDEO_PALETTE_ADDR	equ VIDEO_FRAME_ADDR+2
+VIDEO_STAMPS_ADDR	equ VIDEO_PALETTE_ADDR+32
+; Word: the RP's boot number, never 0.
+BOOT_ID_ADDR		equ VIDEO_STAMPS_ADDR+VIDEO_LINES*2
+CA_MAGIC_VALUE		equ $abcdef42		; the cartridge header's first long
+BACK_VBLS		equ 10			; cartridge seen back this long: reset
+
+ST_SCREEN_BYTES		equ 32000		; a whole ST screen, 200 lines
+ST_TOP_LINES		equ 4			; black lines above the Apple's
+
+; RAM block (Malloc): the viewer's state first, then the two screens,
+; 256-byte aligned inside their span, then the copy of this module that
+; runs.
+ST_PALETTE_SAVE		equ 0				; 16 words, the desktop's palette
+ST_SCREENS		equ ST_PALETTE_SAVE+32		; 2 longs: screen 0, screen 1
+ST_HELD			equ ST_SCREENS+8		; 2 words: frame number each screen holds
+ST_FULL			equ ST_HELD+4			; 2 words: not 0 = copy every line
+ST_BACK			equ ST_FULL+4			; word: 0 or 2, the screen being drawn
+ST_PENDING		equ ST_BACK+2			; word: frame number read before the pass
+ST_BOOT_ID		equ ST_PENDING+2		; word: BOOT_ID_ADDR at the start
+ST_TOS_SCREEN		equ ST_BOOT_ID+2		; long: TOS's screen
+ST_SYNC			equ ST_TOS_SCREEN+4		; byte: TOS's sync mode (50/60 Hz)
+ST_SCREEN_SPAN		equ ST_SYNC+2
+ST_CODE			equ ST_SCREEN_SPAN+2*ST_SCREEN_BYTES+512
+RAM_BUFFER_SIZE		equ ST_CODE+(userfw_end-userfw)
+
+SCANCODE_F10		equ $44
+
+XB_Physbase		equ 2
+XB_Getrez		equ 4
+XB_Setpalette		equ 6
+Bconstat		equ 1
+CON			equ 2
+FRCLOCK			equ $466		; VBL counter
+VIDEO_BASE_HI		equ $ffff8201
+VIDEO_BASE_MID		equ $ffff8203
+SYNC_MODE		equ $ffff820a		; bit 1: 0 = 60 Hz, 1 = 50 Hz
+PALETTE_REGS		equ $ffff8240
+
 	section text
 
-; GEMDOS Cconws: print null-terminated string to console.
-;   trap #1, function 9 (.w on stack), string ptr (.l on stack).
-GEMDOS_Cconws		equ 9
-
 userfw:
-	lea	hello_msg(pc), a0	; address of message
-	move.l	a0, -(sp)		; push string pointer
-	move.w	#GEMDOS_Cconws, -(sp)	; push function code
-	trap	#1			; call GEMDOS
-	addq.l	#6, sp			; clean up arguments
+	; Low resolution only: the Apple's picture is drawn for it.
+	move.w	#XB_Getrez, -(sp)
+	trap	#14
+	addq.l	#2, sp
+	tst.w	d0
+	beq.s	.rez_ok
+	print	msg_wrong_rez(pc)
+	bsr	wait_key
+	rts
+.rez_ok:
+	move.w	#XB_Physbase, -(sp)
+	trap	#14
+	addq.l	#2, sp
+	move.l	d0, d6			; TOS's screen
+
+	move.l	#RAM_BUFFER_SIZE, -(sp)
+	move.w	#Malloc, -(sp)
+	trap	#1
+	addq.l	#6, sp
+	tst.l	d0
+	bne.s	.mem_ok
+	print	msg_no_mem(pc)
+	bsr	wait_key
+	rts
+.mem_ok:
+	move.l	d0, a4			; a4 = RAM block (kept, except in the copy loop)
+
+	; Run from RAM from here on (see the top).
+	lea	userfw(pc), a0
+	move.l	a4, a1
+	add.l	#ST_CODE, a1
+	move.w	#(userfw_end-userfw)/2-1, d0
+.copy_code:
+	move.w	(a0)+, (a1)+
+	dbra	d0, .copy_code
+	move.l	a4, a0
+	add.l	#ST_CODE+(.in_ram-userfw), a0
+	jmp	(a0)
+.in_ram:
+	move.w	BOOT_ID_ADDR, ST_BOOT_ID(a4)
+	move.l	d6, ST_TOS_SCREEN(a4)
+	move.l	a4, d0
+	add.l	#ST_SCREEN_SPAN+255, d0
+	clr.b	d0
+	move.l	d0, ST_SCREENS(a4)
+	move.l	d0, a0
+	add.l	#ST_SCREEN_BYTES+255, d0
+	clr.b	d0
+	move.l	d0, ST_SCREENS+4(a4)
+	move.l	d0, a1
+	; Both screens black: the lines around the Apple's are never copied.
+	move.w	#ST_SCREEN_BYTES/4-1, d0
+.clear:
+	clr.l	(a0)+
+	clr.l	(a1)+
+	dbra	d0, .clear
+	move.w	#1, ST_FULL(a4)
+	move.w	#1, ST_FULL+2(a4)
+	move.w	#2, ST_BACK(a4)		; draw into screen 1 while TOS's is shown
+
+	; Save the desktop's palette (Setcolor with -1 reads an entry).
+	lea	ST_PALETTE_SAVE(a4), a3
+	moveq	#0, d7
+.save_pal:
+	move.w	#-1, -(sp)
+	move.w	d7, -(sp)
+	move.w	#Setcolor, -(sp)
+	trap	#14
+	addq.l	#6, sp
+	move.w	d0, (a3)+
+	addq.w	#1, d7
+	cmp.w	#16, d7
+	bne.s	.save_pal
+
+	; 60 Hz from the next frame on.
+	move.b	SYNC_MODE.w, ST_SYNC(a4)
+	bsr	wait_vbl
+	bclr	#1, SYNC_MODE.w
+
+.frame:
+	move.w	ST_BACK(a4), d0
+	move.w	VIDEO_FRAME_ADDR, ST_PENDING(a4)
+	move.w	ST_HELD(a4,d0.w), d5
+	move.w	ST_FULL(a4,d0.w), d4
+	clr.w	ST_FULL(a4,d0.w)
+	add.w	d0, d0
+	move.l	ST_SCREENS(a4,d0.w), a1
+	lea	ST_TOP_LINES*VIDEO_LINE_BYTES(a1), a1
+	lea	VIDEO_SCREEN_ADDR, a0
+	lea	VIDEO_STAMPS_ADDR, a2
+	move.w	#VIDEO_LINES-1, d3
+	move.l	a4, -(sp)		; copy_line uses a4
+	tst.w	d4
+	bne.s	.full
+.line:
+	move.w	(a2)+, d2
+	sub.w	d5, d2
+	ble.s	.skip
+	bsr	copy_line
+	dbra	d3, .line
+	bra.s	.copied
+.skip:
+	lea	VIDEO_LINE_BYTES(a0), a0
+	lea	VIDEO_LINE_BYTES(a1), a1
+	dbra	d3, .line
+	bra.s	.copied
+.full:
+	bsr	copy_line
+	dbra	d3, .full
+.copied:
+	move.l	(sp)+, a4
+	move.w	ST_BACK(a4), d0
+	move.w	ST_PENDING(a4), ST_HELD(a4,d0.w)
+
+	; Show the screen just drawn from the next VBL on, then set the
+	; palette.
+	add.w	d0, d0
+	move.l	ST_SCREENS(a4,d0.w), d0
+	bsr	set_screen
+	bsr	wait_vbl
+	lea	VIDEO_PALETTE_ADDR, a0
+	movem.l	(a0), d0-d7
+	movem.l	d0-d7, PALETTE_REGS.w
+	eori.w	#2, ST_BACK(a4)
+
+	; The RP restarted (SELECT): back to the setup menu.
+	move.w	BOOT_ID_ADDR, d0
+	cmp.w	ST_BOOT_ID(a4), d0
+	bne	rp_restarted
+
+	; Keys from TOS's buffer: F10 leaves, the others are dropped.
+.keys:
+	move.w	#CON, -(sp)
+	move.w	#Bconstat, -(sp)
+	trap	#13
+	addq.l	#4, sp
+	tst.w	d0
+	beq	.frame
+	bsr	wait_key
+	swap	d0
+	cmp.b	#SCANCODE_F10, d0
+	bne.s	.keys
+
+	; Back to the desktop: TOS's rate, screen and palette, free the block.
+	bsr	wait_vbl
+	move.b	ST_SYNC(a4), SYNC_MODE.w
+	move.l	ST_TOS_SCREEN(a4), d0
+	bsr	set_screen
+	bsr	wait_vbl
+	pea	ST_PALETTE_SAVE(a4)
+	move.w	#XB_Setpalette, -(sp)
+	trap	#14
+	addq.l	#6, sp
+	bsr	wait_vbl
+	print	msg_cls(pc)
+	; The block holds this code: free it last. TOS does not touch freed
+	; memory before the next allocation.
+	move.l	a4, -(sp)
+	move.w	#Mfree, -(sp)
+	trap	#1
+	addq.l	#6, sp
 	rts
 
-hello_msg:
-	; ESC E = VT52 clear screen + home cursor
-	dc.b	27,"E"
-	dc.b	"Example firmware load..."
-	dc.b	0,255
+; The RP has restarted: the Apple is gone and the cartridge will hold the
+; setup menu. Wait until the cartridge has been back for BACK_VBLS, then
+; reset the ST through the reset vector; it boots into the menu at the
+; desktop's rate. The block is not freed, the reset takes everything.
+rp_restarted:
+	moveq	#0, d7			; VBLs the cartridge has been back
+.wait_back:
+	bsr	wait_vbl
+	cmp.l	#CA_MAGIC_VALUE, ROM4_ADDR
+	bne.s	.not_back
+	move.w	BOOT_ID_ADDR, d0
+	beq.s	.not_back
+	cmp.w	ST_BOOT_ID(a4), d0
+	beq.s	.not_back
+	addq.w	#1, d7
+	cmp.w	#BACK_VBLS, d7
+	blo.s	.wait_back
+	move.w	#$2700, sr
+	move.l	$4.w, a0
+	jmp	(a0)
+.not_back:
+	moveq	#0, d7
+	bra.s	.wait_back
+
+; Copy one 160-byte line from a0 to a1 and advance both. Destroys d0-d2,
+; d4, d6-d7, a3-a6.
+copy_line:
+	movem.l	(a0)+, d0-d2/d4/d6-d7/a3-a6
+	movem.l	d0-d2/d4/d6-d7/a3-a6, (a1)
+	movem.l	(a0)+, d0-d2/d4/d6-d7/a3-a6
+	movem.l	d0-d2/d4/d6-d7/a3-a6, 40(a1)
+	movem.l	(a0)+, d0-d2/d4/d6-d7/a3-a6
+	movem.l	d0-d2/d4/d6-d7/a3-a6, 80(a1)
+	movem.l	(a0)+, d0-d2/d4/d6-d7/a3-a6
+	movem.l	d0-d2/d4/d6-d7/a3-a6, 120(a1)
+	lea	VIDEO_LINE_BYTES(a1), a1
+	rts
+
+; Point the video base at the screen at d0 (256-byte aligned); the Shifter
+; takes it at the next VBL.
+set_screen:
+	lsr.l	#8, d0
+	move.b	d0, VIDEO_BASE_MID.w
+	lsr.w	#8, d0
+	move.b	d0, VIDEO_BASE_HI.w
+	rts
+
+; Wait for the next VBL.
+wait_vbl:
+	move.l	FRCLOCK.w, d0
+.wait:
+	cmp.l	FRCLOCK.w, d0
+	beq.s	.wait
+	rts
+
+; Wait for a key; ASCII code in d0.b, scancode in bits 16-23.
+wait_key:
+	move.w	#CON, -(sp)
+	move.w	#Bconin, -(sp)
+	trap	#13
+	addq.l	#4, sp
+	rts
+
+msg_wrong_rez:
+	dc.b	27,"E","Apple II: bitte in niedriger Aufloesung",13,10
+	dc.b	"(320x200) starten. Taste druecken.",13,10,0
+msg_no_mem:
+	dc.b	27,"E","Apple II: kein Speicher (66 KB).",13,10
+	dc.b	"Taste druecken.",13,10,0
+msg_cls:
+	dc.b	27,"E",0
 	even
 
 	include "inc/sidecart_functions.s"
@@ -68,4 +336,3 @@ hello_msg:
 	nop
 	nop
 userfw_end:
-		

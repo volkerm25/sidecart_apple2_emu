@@ -57,6 +57,10 @@ void a2machine_key(uint8_t ascii);
 void a2machine_getRegs(A2MachineRegs *regs);
 uint8_t a2machine_videoMode(void);
 
+// The 48 KB of RAM at $0000-$BFFF, for the picture (read while core 1
+// runs).
+const uint8_t *a2machine_ram(void);
+
 // Speaker clicks ($C030 accesses) since power on.
 uint32_t a2machine_speakerClicks(void);
 

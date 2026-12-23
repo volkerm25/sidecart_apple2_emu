@@ -9,6 +9,7 @@
 #include "a2host.h"
 
 #include "a2roms.h"
+#include "a2screen.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 
@@ -79,6 +80,7 @@ bool a2host_start(void) {
   const uint8_t *rom = a2roms_load();
   if (rom == NULL) return false;
   a2machine_init(rom);
+  a2screen_setCharRom(a2roms_charRom());
   multicore_launch_core1(core1Main);
   return true;
 }
@@ -101,6 +103,8 @@ void a2host_type(const char *text) {
   __dmb();
   typeHead = head;
 }
+
+uint32_t a2host_frames(void) { return frameCount; }
 
 void a2host_getStats(A2HostStats *stats) {
   stats->running = hostRunning;
