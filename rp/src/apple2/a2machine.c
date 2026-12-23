@@ -11,6 +11,8 @@
 
 #include "a2machine.h"
 
+#include "a2disk.h"
+
 #include <assert.h>  // the 6502 asserts its unreachable steps directly
 #include <string.h>
 
@@ -55,7 +57,8 @@ static uint32_t frameCycle;
 // about 11 cycles per step of its value after $C070 starts it: the
 // Monitor's PREAD loop counts one step per 11 cycles.
 #define PADDLE_CYCLES_PER_STEP 11
-static volatile uint8_t paddle[4];
+// What core 0 set survives a power cycle; no paddle: the timer runs out.
+static volatile uint8_t paddle[4] = {255, 255, 255, 255};
 static volatile uint8_t buttons;  // bit n: button n down
 static uint32_t paddleTrigger;    // the cycle $C070 was last touched
 
@@ -91,7 +94,12 @@ static void languageCard(uint8_t n, bool read) {
 // $C000-$CFFF. Reads the switches do not answer leave the data bus as it
 // was (the real machine shows the byte the video circuit last fetched).
 static void io(mos6502cpu_t *c, uint16_t addr, uint32_t cycle) {
-  if (addr >= 0xC100) return;  // slot ROMs: no cards yet
+  if (addr >= 0xC100) {  // slot ROMs: only the Disk II's in slot 6
+    if ((addr >> 8) == 0xC6 && c->rw && a2disk_present()) {
+      c->data = a2disk_slotRom((uint8_t)addr);
+    }
+    return;
+  }
   uint8_t n = addr & 0x0F;
   switch (addr & 0xF0) {
     case 0x00:  // keyboard
@@ -136,6 +144,9 @@ static void io(mos6502cpu_t *c, uint16_t addr, uint32_t cycle) {
     case 0x80:
       languageCard(n, c->rw);
       break;
+    case 0xE0:  // slot 6
+      if (a2disk_present()) c->data = a2disk_io(n, c->rw, c->data, cycle);
+      break;
     default:
       break;
   }
@@ -176,8 +187,6 @@ void a2machine_init(const uint8_t *romImage) {
   speakerClicks = 0;
   frameCycle = 0;
   paddleTrigger = 0;
-  for (int i = 0; i < 4; i++) paddle[i] = 255;  // no paddle: the timer runs out
-  buttons = 0;
   mos6502cpu_init(&cpu, &(mos6502cpu_desc_t){0});  // starts with a reset
 }
 

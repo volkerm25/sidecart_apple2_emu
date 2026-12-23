@@ -1,0 +1,46 @@
+/**
+ * File: a2drive.h
+ * Description: Disk images on the SD card for the Disk II (a2disk.h): the
+ * image in drive 1 and the track under its head, brought in by core 0.
+ * License: GPL v3
+ *
+ * Images are 140 KB (35 tracks of 16 sectors) in A2DRIVE_FOLDER: .dsk and
+ * .do in DOS 3.3 sector order, .po in ProDOS order. They are read only.
+ */
+
+#ifndef A2DRIVE_H
+#define A2DRIVE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "a2roms.h"
+
+#define A2DRIVE_FOLDER A2_FOLDER
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Whether a file of this name (in A2DRIVE_FOLDER) and size is an image the
+// drive can take.
+bool a2drive_isImage(const char *name, uint32_t size);
+
+// Put the image `name` from A2DRIVE_FOLDER into drive 1. NULL, or why not
+// (the drive is then empty).
+const char *a2drive_insert(const char *name);
+
+// Take the disk out of drive 1.
+void a2drive_eject(void);
+
+// The image in drive 1, or "" if there is none.
+const char *a2drive_name(void);
+
+// From core 0's main loop: bring the track the head is on into memory.
+void a2drive_poll(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // A2DRIVE_H

@@ -140,6 +140,38 @@ P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei stat
   vorher scrollte es, und die Live-Zeilen (SD-Karte, SELECT) erschienen doppelt.
 - Cartridge-Code 3.902 von 8.192 Byte, RP-RAM +16 Byte.
 
+## 2d. Phase 3 (erledigt 2026-12-23, auf dem Gerät getestet)
+
+- **Disk II, eigene Umsetzung** (`rp/src/apple2/a2disk.c`, reines C, auf core 1 im
+  RAM; Reloads `disk2_*.h` haben keine Lizenz): Stepper mit vier Phasen in
+  Halbspuren, Q6/Q7, Datenlatch mit einem Nibble pro 32 Takte (wer schneller liest,
+  sieht jedes Nibble einmal mit Bit 7), Schreibschutz, nur Laufwerk 1, nur lesen.
+  Spurformat nach „Beneath Apple DOS“ (Adress- und Datenfeld, 6-and-2), DOS- und
+  ProDOS-Sektorreihenfolge.
+- **Nur die Spur unter dem Kopf im Speicher:** core 1 meldet die Spur, core 0
+  (`a2drive.c`) liest ihre 16 Sektoren von der SD-Karte und kodiert sie in einen
+  Spurpuffer (6.656 Nibbles, vom Heap beim ersten Einlegen).
+- **P5-ROM** (341-0027) von der SD-Karte wie die anderen ROMs, eigener Flash-Sektor.
+  Der Dump des Nutzers war roh aus dem PROM gelesen (Adressbits 5 und 7 vertauscht,
+  Datenbits 4–7 gespiegelt): die Autostart-Slotsuche fand die Kennbytes nicht und
+  sprang nach BASIC. `a2roms.c` erkennt diese Form und sortiert um (danach MD5 des
+  Standard-Dumps, `2020aa14…`).
+- **Der Controller steckt erst mit der ersten Diskette im Slot:** sonst sucht das
+  Autostart-ROM beim Einschalten das leere Laufwerk und wartet ewig (wie das echte
+  Gerät), statt den BASIC-Prompt zu zeigen.
+- **Diskmenü wie im CPC-Projekt:** F10 im Viewer geht an den RP, der Apple pausiert,
+  `a2menu.c` zeigt die Images aus `/apple2/` (sortiert, mit dem Zeichensatz des
+  Apple) über dem Bild. RETURN bootet (Kaltstart), SPACE legt nur ein, E wirft aus,
+  R = RESET, Q = Desktop (Zähler `QUIT` im Fenster), F10/Esc zurück.
+- Host-Test: Selbsttest (Stepper, 16 Sektoren über den Controller zurückgelesen,
+  Schreibschutz) und `a2test <rom> … <p5.rom> <disk>`. Lode Runner (.do), Zorro und
+  Goonies (.dsk) booten auf dem PC und auf dem Gerät.
+- Gelernt: Goonies kalibriert den Joystick erst nach dem Loslassen des Feuerknopfs
+  – Richtung bis danach halten, sonst gilt die Mitte als Anschlag.
+- Noch nicht: `.nib` und `.woz` (Bitstrom, Kopierschutz), Schreiben, Laufwerk 2,
+  letzte Diskette merken.
+- Cartridge-Code 3.916 Byte; nach dem Heap ~5,3 KB statisches RAM frei.
+
 ## 3. Abbildung auf den ST
 
 - **Bild:** Apple II 280 × 192 (Text 40 × 24 mit 7 × 8 Zeichen, Lo-Res 40 × 48, Hi-Res

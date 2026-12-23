@@ -55,6 +55,14 @@ bool a2host_key(uint8_t ascii);
 // Core 0: press the RESET key; core 1 does it before its next frame.
 void a2host_reset(void);
 
+// Core 0: switch the Apple off and on before its next frame: memory is
+// cleared, and the Autostart ROM boots the disk in slot 6 if there is one.
+void a2host_powerCycle(void);
+
+// Core 0: stop the Apple between two frames (for the disk menu), or let it
+// go on. A RESET or power cycle asked for meanwhile still happens.
+void a2host_setPaused(bool on);
+
 // Frames the Apple has finished since the start (core 0).
 uint32_t a2host_frames(void);
 

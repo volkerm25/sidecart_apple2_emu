@@ -8,6 +8,7 @@
 
 #include "a2host.h"
 #include "a2machine.h"
+#include "a2window.h"
 #include "chandler.h"
 #include "tprotocol.h"
 
@@ -28,6 +29,20 @@
 
 static uint16_t lastSequence;
 static bool sequenceSeen = false;
+static bool menuMode = false;
+static uint16_t quitCount = 0;
+
+// Scancodes for the menu; one slot stays free.
+#define MENU_QUEUE_SIZE 16
+static uint8_t menuQueue[MENU_QUEUE_SIZE];
+static unsigned menuHead, menuTail;
+
+static void queueMenuKey(uint8_t scan) {
+  unsigned next = (menuHead + 1u) % MENU_QUEUE_SIZE;
+  if (next == menuTail) return;  // full: drop
+  menuQueue[menuHead] = scan;
+  menuHead = next;
+}
 
 // The Apple code for a key from TOS, KEY_DROP or KEY_RESET.
 static int translate(uint8_t scan, uint8_t ascii) {
@@ -74,12 +89,20 @@ static void commandCb(TransmissionProtocol *protocol, uint16_t *payloadPtr) {
   lastSequence = sequence;
   unsigned count = (head >> 8) & 0x0F;
   if (count > 6) count = 6;
+  // From F10 on, the keys are the menu's (it opens when it reads F10).
+  bool toMenu = menuMode;
   for (unsigned i = 0; i < count; i += 2) {
     uint32_t pair = TPROTO_GET_PAYLOAD_PARAM32(payloadPtr);
     payloadPtr += 2;
     for (unsigned k = 0; k < 2 && i + k < count; k++) {
       uint16_t key = (uint16_t)(k == 0 ? pair >> 16 : pair);
-      int code = translate((uint8_t)(key >> 8), (uint8_t)key);
+      uint8_t scan = (uint8_t)(key >> 8);
+      if (scan == A2INPUT_SCAN_F10) toMenu = true;
+      if (toMenu) {
+        queueMenuKey(scan);
+        continue;
+      }
+      int code = translate(scan, (uint8_t)key);
       if (code == KEY_RESET) {
         a2host_reset();
       } else if (code != KEY_DROP) {
@@ -89,4 +112,21 @@ static void commandCb(TransmissionProtocol *protocol, uint16_t *payloadPtr) {
   }
 }
 
-void a2input_init(void) { chandler_addCB(commandCb); }
+void a2input_init(void) {
+  A2WINDOW_WORDS(A2WINDOW_QUIT_OFFSET)[0] = quitCount;
+  chandler_addCB(commandCb);
+}
+
+void a2input_setMenuMode(bool on) { menuMode = on; }
+
+bool a2input_nextMenuKey(uint8_t *scancode) {
+  if (menuTail == menuHead) return false;
+  *scancode = menuQueue[menuTail];
+  menuTail = (menuTail + 1u) % MENU_QUEUE_SIZE;
+  return true;
+}
+
+void a2input_requestQuit(void) {
+  quitCount++;
+  A2WINDOW_WORDS(A2WINDOW_QUIT_OFFSET)[0] = quitCount;
+}

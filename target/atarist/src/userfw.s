@@ -26,7 +26,8 @@
 ;
 ; Keyboard: TOS keeps it, so its keyboard layout, Shift, Control, Caps
 ; Lock and key repeat apply; the key click is off while the viewer runs.
-; Once a frame the viewer takes up to six keys from TOS's buffer, F10 leaves.
+; Once a frame the viewer takes up to six keys from TOS's buffer; F10 goes
+; to the RP like the others and opens its disk menu over the picture.
 ; Joystick: TOS's joystick vector (Kbdvbase) gives the directions of the
 ; joystick port; its fire button arrives in TOS's mouse mode as a mouse
 ; button, so the mouse vector notes the buttons, then both pass on to TOS's
@@ -55,6 +56,8 @@ VIDEO_PALETTE_ADDR	equ VIDEO_FRAME_ADDR+2
 VIDEO_STAMPS_ADDR	equ VIDEO_PALETTE_ADDR+32
 ; Word: the RP's boot number, never 0.
 BOOT_ID_ADDR		equ VIDEO_STAMPS_ADDR+VIDEO_LINES*2
+; Word: the requests to leave the viewer (Q in the disk menu).
+QUIT_ADDR		equ BOOT_ID_ADDR+2
 CA_MAGIC_VALUE		equ $abcdef42		; the cartridge header's first long
 BACK_VBLS		equ 10			; cartridge seen back this long: reset
 
@@ -79,11 +82,11 @@ ST_SEQ			equ ST_KBDV+4			; word: the last command's number
 ST_JOY_SENT		equ ST_SEQ+2			; word: the joystick last sent
 ST_KEYS			equ ST_JOY_SENT+2		; MAX_KEYS words
 ST_CACHE		equ ST_KEYS+2*MAX_KEYS			; byte: the Mega STE's cache setting
-ST_SCREEN_SPAN		equ ST_CACHE+2
+ST_QUIT			equ ST_CACHE+2			; word: QUIT_ADDR at the start
+ST_SCREEN_SPAN		equ ST_QUIT+2
 ST_CODE			equ ST_SCREEN_SPAN+2*ST_SCREEN_BYTES+512
 RAM_BUFFER_SIZE		equ ST_CODE+(userfw_end-userfw)
 
-SCANCODE_F10		equ $44
 MAX_KEYS		equ 6
 A2INPUT_CMD		equ $6401			; must match rp/src/apple2/a2input.h
 KBDV_MOUSEVEC		equ 16				; offsets in the Kbdvbase table
@@ -145,6 +148,7 @@ userfw:
 	jmp	(a0)
 .in_ram:
 	move.w	BOOT_ID_ADDR, ST_BOOT_ID(a4)
+	move.w	QUIT_ADDR, ST_QUIT(a4)
 	move.l	d6, ST_TOS_SCREEN(a4)
 	move.l	a4, d0
 	add.l	#ST_SCREEN_SPAN+255, d0
@@ -270,7 +274,12 @@ userfw:
 	cmp.w	ST_BOOT_ID(a4), d0
 	bne	rp_restarted
 
-	; Up to MAX_KEYS keys from TOS's buffer (F10 leaves), as words of
+	; Q in the RP's disk menu: back to the desktop.
+	move.w	QUIT_ADDR, d0
+	cmp.w	ST_QUIT(a4), d0
+	bne	.leave
+
+	; Up to MAX_KEYS keys from TOS's buffer, as words of
 	; scancode and ASCII code in ST_KEYS; d3 counts them (the traps keep
 	; d3-d7).
 	moveq	#0, d3
@@ -286,8 +295,6 @@ userfw:
 	bsr	wait_key
 	move.l	d0, d7
 	swap	d7			; the scancode
-	cmp.b	#SCANCODE_F10, d7
-	beq	.leave
 	lsl.w	#8, d7
 	move.b	d0, d7
 	move.w	d3, d0

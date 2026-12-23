@@ -10,5 +10,5 @@ mkdir -p "$OUT"
 gcc -std=c11 -O2 -Wall -Wextra -DA2_HOST_TEST -I"$ROOT/rp/src/apple2" \
     -I"$ROOT/third_party/reload-emulator/src" \
     "$HERE/a2test.c" "$ROOT/rp/src/apple2/a2machine.c" \
-    "$ROOT/rp/src/apple2/a2screen.c" -o "$OUT/a2test"
+    "$ROOT/rp/src/apple2/a2screen.c" "$ROOT/rp/src/apple2/a2disk.c" -o "$OUT/a2test"
 echo "built $OUT/a2test"

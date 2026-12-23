@@ -8,6 +8,7 @@
 
 #include "a2host.h"
 
+#include "a2disk.h"
 #include "a2roms.h"
 #include "a2screen.h"
 #include "pico/multicore.h"
@@ -26,8 +27,13 @@ static char typeQueue[TYPE_QUEUE_SIZE];
 static volatile uint32_t typeHead = 0;
 static volatile uint32_t typeTail = 0;
 
-// Set by core 0, cleared by core 1 once it pressed RESET.
+// Set by core 0, cleared by core 1 once it pressed RESET or switched the
+// Apple off and on.
 static volatile bool resetRequested = false;
+static volatile bool powerCycleRequested = false;
+static volatile bool paused = false;
+
+static const uint8_t *systemRom;
 
 static void typeNextKey(void) {
   uint32_t tail = typeTail;
@@ -72,9 +78,20 @@ static void core1Main(void) {
   uint32_t busyUs = 0;
   hostRunning = true;
   while (true) {
+    if (powerCycleRequested) {
+      a2machine_init(systemRom);
+      a2disk_init(a2roms_diskRom());
+      powerCycleRequested = false;
+    }
     if (resetRequested) {
       a2machine_reset();
       resetRequested = false;
+    }
+    if (paused) {
+      // The Apple stands still; the measurement starts afresh after.
+      nextFrameUs = windowStartUs = time_us_32();
+      busyUs = 0;
+      continue;
     }
     typeNextKey();
     uint32_t frameStartUs = time_us_32();
@@ -86,7 +103,9 @@ static void core1Main(void) {
 bool a2host_start(void) {
   const uint8_t *rom = a2roms_load();
   if (rom == NULL) return false;
+  systemRom = rom;
   a2machine_init(rom);
+  a2disk_init(a2roms_diskRom());
   a2screen_setCharRom(a2roms_charRom());
   multicore_launch_core1(core1Main);
   return true;
@@ -116,6 +135,10 @@ bool a2host_key(uint8_t ascii) {
 }
 
 void a2host_reset(void) { resetRequested = true; }
+
+void a2host_powerCycle(void) { powerCycleRequested = true; }
+
+void a2host_setPaused(bool on) { paused = on; }
 
 uint32_t a2host_frames(void) { return frameCount; }
 

@@ -9,10 +9,12 @@
  *   PALETTE     32 B  the 16 ST palette words
  *   STAMPS     384 B  per line: number of the frame that last changed it
  *   BOOT_ID      2 B  a number the RP picks at each boot, never 0
+ *   QUIT         2 B  requests to leave the viewer (counts up)
  *
  * The ST never writes back. See a2screen.h for the screen protocol. The
- * viewer notes BOOT_ID at its start: when it changes (the RP restarted,
- * SELECT) it resets the ST into the setup menu.
+ * viewer notes BOOT_ID and QUIT at its start: when BOOT_ID changes (the RP
+ * restarted, SELECT) it resets the ST into the setup menu; when QUIT
+ * changes (Q in the disk menu) it returns to the desktop.
  */
 
 #ifndef A2WINDOW_H
@@ -40,7 +42,8 @@ extern uint8_t a2test_window[];
 #define A2WINDOW_PALETTE_OFFSET (A2WINDOW_FRAME_OFFSET + 2)
 #define A2WINDOW_STAMPS_OFFSET (A2WINDOW_PALETTE_OFFSET + 32)
 #define A2WINDOW_BOOT_ID_OFFSET (A2WINDOW_STAMPS_OFFSET + 2 * A2WINDOW_LINES)
-#define A2WINDOW_END_OFFSET (A2WINDOW_BOOT_ID_OFFSET + 2)
+#define A2WINDOW_QUIT_OFFSET (A2WINDOW_BOOT_ID_OFFSET + 2)
+#define A2WINDOW_END_OFFSET (A2WINDOW_QUIT_OFFSET + 2)
 
 // The ROM4 engine serves each 16-bit halfword of ROM_IN_RAM as one m68k
 // word, so a native uint16_t store is the word the ST reads.

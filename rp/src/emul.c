@@ -11,10 +11,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // inclusw in the C file to avoid multiple definitions
+#include "a2disk.h"
+#include "a2drive.h"
 #include "a2host.h"
 #include "a2input.h"
+#include "a2menu.h"
 #include "a2roms.h"
 #include "a2screen.h"
 #include "aconfig.h"
@@ -276,8 +280,14 @@ void cmdApple(const char *arg) {
            (unsigned long)(st.worstFrameUs * 100 / A2MACHINE_FRAME_US),
            (unsigned long)st.frames);
   term_printString(line);
-  snprintf(line, sizeof(line), "busy %lu us/frame (worst %lu)\n",
-           (unsigned long)busyPerFrame, (unsigned long)st.worstFrameUs);
+  if (a2drive_name()[0] != '\0') {
+    snprintf(line, 40, "disk T%d %s %s", a2disk_wantedTrack(),
+             a2disk_motorOn() ? "on " : "off", a2drive_name());
+    strcat(line, "\n");
+  } else {
+    snprintf(line, sizeof(line), "disk none (%s)\n",
+             a2disk_available() ? "F10 in the viewer" : "no P5 ROM");
+  }
   term_printString(line);
   snprintf(line, sizeof(line), "PC %04X A %02X X %02X Y %02X S %02X P %02X\n",
            st.regs.pc, st.regs.a, st.regs.x, st.regs.y, st.regs.s, st.regs.p);
@@ -743,6 +753,8 @@ void emul_start() {
     chandler_loop();
     // Once per Apple frame: its picture into the window for the viewer.
     a2screen_poll();
+    a2drive_poll();
+    a2menu_poll();
     if (chandler_consumeStBoot()) {
       // A new ST session: nothing typed before the reset carries over, and
       // the ST gets a freshly drawn menu.

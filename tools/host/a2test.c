@@ -5,16 +5,19 @@
  * License: GPL v3
  *
  *   a2test                          self-test with a built-in program
- *   a2test <rom> [frames] [text] [out.ppm] [char.rom]
+ *   a2test <rom> [frames] [text] [out.ppm] [char.rom] [p5.rom disk]
  *                                   run an Apple ][+ ROM, type text (a
  *                                   newline is a RETURN), print the screen;
  *                                   with out.ppm convert the picture
  *                                   (a2screen) and write it as the ST would
- *                                   show it, 320 x 200
+ *                                   show it, 320 x 200; with p5.rom and a
+ *                                   disk image boot the disk in slot 6
+ *                                   ("-" leaves out.ppm or char.rom out)
  *
  * <rom> is the 12 KB image of $D000-$FFFF, or 16 KB of $C000-$FFFF;
- * char.rom the 2 KB video ROM. Apple's ROMs are not part of this
- * repository.
+ * char.rom the 2 KB video ROM, p5.rom the Disk II's 256-byte boot ROM, disk
+ * a 140 KB .dsk/.do (DOS order) or .po (ProDOS order). Apple's ROMs are not
+ * part of this repository.
  */
 
 #include <stdio.h>
@@ -22,12 +25,31 @@
 #include <string.h>
 #include <time.h>
 
+#include "a2disk.h"
 #include "a2machine.h"
 #include "a2screen.h"
 #include "a2window.h"
 
 static uint8_t rom[A2MACHINE_ROM_SIZE];
 static uint8_t charRom[0x800];
+static uint8_t p5Rom[A2DISK_SLOT_ROM_BYTES];
+static uint8_t image[A2DISK_IMAGE_BYTES];
+static bool imageProdos;
+static uint8_t trackNibbles[A2DISK_TRACK_NIBBLES];
+
+// What a2drive.c does on the device: the track the head is on, from the
+// image into nibbles.
+static void serveTrack(void) {
+  int track = a2disk_wantedTrack();
+  if (track < 0 || track == a2disk_loadedTrack()) return;
+  a2disk_setTrack(-1, NULL);
+  for (int p = 0; p < A2DISK_SECTORS; p++) {
+    int s = a2disk_imageSector(p, imageProdos);
+    a2disk_nibblizeSector(trackNibbles, track, p,
+                          image + (track * A2DISK_SECTORS + s) * 256);
+  }
+  a2disk_setTrack(track, trackNibbles);
+}
 
 // The cartridge window, as a2window.h expects it for the host test.
 uint8_t a2test_window[0x10000];
@@ -91,6 +113,7 @@ static double run(int frames, const char *text) {
       if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
       a2machine_key((uint8_t)ch);
     }
+    serveTrack();
     a2machine_frame();
   }
   return (double)(clock() - t0) * 1e6 / CLOCKS_PER_SEC / frames;
@@ -134,6 +157,100 @@ static int check(const char *what, bool ok) {
   return ok ? 0 : 1;
 }
 
+// The disk test: a 140 KB image with a pattern, its track 17 read back
+// through the controller as DOS's RWTS reads it (latch polled every 7
+// cycles, fields found by their marks, 6-and-2 decoded by a table built
+// here), every sector compared.
+static uint32_t diskCycle;
+
+static uint8_t nextNibble(void) {
+  for (int i = 0; i < 1000; i++) {
+    diskCycle += 7;
+    uint8_t v = a2disk_io(0xC, true, 0, diskCycle);
+    if (v & 0x80) return v;
+  }
+  return 0;
+}
+
+static bool findMark(uint8_t third) {
+  for (int i = 0; i < 20000; i++) {
+    if (nextNibble() != 0xD5) continue;
+    if (nextNibble() != 0xAA) continue;
+    if (nextNibble() == third) return true;
+  }
+  return false;
+}
+
+static uint8_t read44(void) {
+  uint8_t a = nextNibble();
+  uint8_t b = nextNibble();
+  return (uint8_t)(((a << 1) | 1) & b);
+}
+
+static int diskTestRun(void) {
+  static const uint8_t table[64] = {
+      0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6, 0xA7, 0xAB, 0xAC,
+      0xAD, 0xAE, 0xAF, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB9, 0xBA,
+      0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xCB, 0xCD, 0xCE, 0xCF, 0xD3, 0xD6,
+      0xD7, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF, 0xE5, 0xE6, 0xE7,
+      0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF, 0xF2, 0xF3, 0xF4, 0xF5,
+      0xF6, 0xF7, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF};
+  uint8_t decode[256];
+  memset(decode, 0xFF, sizeof(decode));
+  for (int i = 0; i < 64; i++) decode[table[i]] = (uint8_t)i;
+  for (int i = 0; i < A2DISK_IMAGE_BYTES; i++) {
+    image[i] = (uint8_t)(i * 7 + (i >> 8) * 13 + (i >> 12));
+  }
+  imageProdos = false;
+  memset(p5Rom, 0x60, sizeof(p5Rom));
+  a2disk_init(p5Rom);
+  a2disk_insert(true);
+  int failed = 0;
+  // To track 17 as RWTS steps: the next phase on, the last one off.
+  int phase = 0;
+  for (int half = 0; half < 34; half++) {
+    int next = (phase + 1) & 3;
+    a2disk_io((uint8_t)(next * 2 + 1), true, 0, 0);
+    a2disk_io((uint8_t)(phase * 2), true, 0, 0);
+    phase = next;
+  }
+  failed += check("head stepped to track 17", a2disk_wantedTrack() == 17);
+  a2disk_io(0x9, true, 0, 0);  // motor on
+  a2disk_io(0xE, true, 0, 0);  // Q7 low: read
+  serveTrack();
+  bool seen[16] = {false};
+  int good = 0;
+  for (int n = 0; n < 32 && good < 16; n++) {
+    if (!findMark(0x96)) break;
+    uint8_t vol = read44(), trk = read44(), sec = read44(), sum = read44();
+    if (vol != 254 || trk != 17 || sec > 15 || (vol ^ trk ^ sec) != sum) {
+      break;
+    }
+    if (!findMark(0xAD)) break;
+    uint8_t values[343];
+    uint8_t last = 0;
+    for (int i = 0; i < 343; i++) {
+      last ^= decode[nextNibble()];
+      values[i] = last;
+    }
+    if (values[342] != 0) break;  // the checksum
+    uint8_t data[256];
+    for (int i = 0; i < 256; i++) {
+      uint8_t low = (uint8_t)((values[i % 86] >> (2 * (i / 86))) & 3);
+      data[i] = (uint8_t)((values[86 + i] << 2) | ((low & 1) << 1) |
+                          (low >> 1));
+    }
+    int s = a2disk_imageSector(sec, false);
+    if (memcmp(data, image + (17 * 16 + s) * 256, 256) != 0) break;
+    if (!seen[sec]) good++;
+    seen[sec] = true;
+  }
+  failed += check("16 sectors of track 17 read back", good == 16);
+  a2disk_io(0xD, true, 0, 0);  // Q6 high
+  failed += check("write protected", a2disk_io(0xE, true, 0, 0) == 0x80);
+  return failed;
+}
+
 static int selfTestRun(void) {
   memset(rom, 0, sizeof(rom));
   memcpy(rom + 0x2F00, selfTest, sizeof(selfTest));
@@ -156,6 +273,7 @@ static int selfTestRun(void) {
   failed += check("key taken by $C010", !a2machine_keyPending());
   failed += check("speaker clicks", a2machine_speakerClicks() == 3);
   failed += check("text mode", a2machine_videoMode() == A2MACHINE_VIDEO_TEXT);
+  failed += diskTestRun();
   return failed == 0 ? 0 : 1;
 }
 
@@ -178,7 +296,8 @@ int main(int argc, char **argv) {
   int frames = argc > 2 ? atoi(argv[2]) : 120;
   const char *text = argc > 3 ? argv[3] : NULL;
 
-  if (argc > 5) {
+  bool haveChar = argc > 5 && strcmp(argv[5], "-") != 0;
+  if (haveChar) {
     FILE *c = fopen(argv[5], "rb");
     if (c == NULL || fread(charRom, 1, sizeof(charRom), c) != sizeof(charRom)) {
       fprintf(stderr, "%s: want 2048 bytes\n", argv[5]);
@@ -187,7 +306,27 @@ int main(int argc, char **argv) {
     fclose(c);
   }
 
+  const uint8_t *p5 = NULL;
+  if (argc > 7) {
+    FILE *c = fopen(argv[6], "rb");
+    if (c == NULL || fread(p5Rom, 1, sizeof(p5Rom), c) != sizeof(p5Rom)) {
+      fprintf(stderr, "%s: want 256 bytes\n", argv[6]);
+      return 1;
+    }
+    fclose(c);
+    c = fopen(argv[7], "rb");
+    if (c == NULL || fread(image, 1, sizeof(image), c) != sizeof(image)) {
+      fprintf(stderr, "%s: want %d bytes\n", argv[7], A2DISK_IMAGE_BYTES);
+      return 1;
+    }
+    fclose(c);
+    const char *dot = strrchr(argv[7], '.');
+    imageProdos = dot != NULL && strcmp(dot, ".po") == 0;
+    p5 = p5Rom;
+  }
   a2machine_init(rom);
+  a2disk_init(p5);
+  if (p5 != NULL) a2disk_insert(true);
   // A joystick held left and centred vertically, its button down, so that
   // PRINT PDL(0);PDL(1);PEEK(49249) shows the game port: about 0, 128 and
   // a value of 128 or more.
@@ -195,7 +334,7 @@ int main(int argc, char **argv) {
   a2machine_setPaddle(1, 128);
   a2machine_setButtons(0x01);
   a2screen_init();
-  a2screen_setCharRom(argc > 5 ? charRom : NULL);
+  a2screen_setCharRom(haveChar ? charRom : NULL);
   // A second to boot first: the Monitor's reset routine clears the keyboard
   // strobe, so a key typed meanwhile is lost, as on the real machine.
   run(60, NULL);
@@ -208,7 +347,7 @@ int main(int argc, char **argv) {
          r.pc, r.a, r.x, r.y, r.s, r.p, a2machine_videoMode(),
          (unsigned)a2machine_speakerClicks());
   printScreen();
-  if (argc > 4) {
+  if (argc > 4 && strcmp(argv[4], "-") != 0) {
     clock_t t0 = clock();
     int lines = a2screen_update(60 + (uint32_t)frames);
     double ms = (double)(clock() - t0) * 1e3 / CLOCKS_PER_SEC;

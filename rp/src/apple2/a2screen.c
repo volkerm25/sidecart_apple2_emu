@@ -54,6 +54,7 @@ static const uint16_t palette[16] = {
 static const uint8_t *charRom;
 static uint32_t lineHash[A2WINDOW_LINES];
 static bool convertAll;
+static bool textShown;  // a2screen_showText's text is over the picture
 static uint16_t renderingFrame;
 
 // One line as ST colour indexes; the 20 pixels at each side stay black.
@@ -228,6 +229,34 @@ int a2screen_update(uint32_t appleFrame) {
   return converted;
 }
 
+void a2screen_showText(const char *const rows[], int count, int invertRow) {
+  volatile uint16_t *stamps = A2WINDOW_WORDS(A2WINDOW_STAMPS_OFFSET);
+  for (int y = 0; y < A2WINDOW_LINES; y++) {
+    int row = y >> 3;
+    const char *text = (row < count && rows[row] != NULL) ? rows[row] : "";
+    size_t len = strlen(text);
+    uint8_t codes[40];
+    for (size_t col = 0; col < 40; col++) {
+      uint8_t ch = col < len ? (uint8_t)text[col] : ' ';
+      if (ch >= 0x60) ch = (uint8_t)(ch - 0x20);  // no lower case on a ][+
+      if (ch < 0x20 || ch >= 0x60) ch = '?';
+      // Normal characters are $A0-$DF, inverse ones $00-$3F.
+      codes[col] = row == invertRow ? (uint8_t)(ch & 0x3F) : (uint8_t)(ch | 0x80);
+    }
+    renderText(codes, y & 7, false);
+    packLine(A2WINDOW_WORDS(A2WINDOW_SCREEN_OFFSET + y * A2WINDOW_LINE_BYTES));
+    stamps[y] = renderingFrame;
+  }
+  A2WINDOW_WORDS(A2WINDOW_FRAME_OFFSET)[0] = renderingFrame;
+  renderingFrame++;
+  textShown = true;
+}
+
+void a2screen_showPicture(void) {
+  textShown = false;
+  convertAll = true;
+}
+
 #ifndef A2_HOST_TEST
 
 static uint32_t lastAppleFrame;
@@ -241,7 +270,7 @@ void a2screen_publishBootId(void) {
 
 void a2screen_poll(void) {
   uint32_t frame = a2host_frames();
-  if (frame == lastAppleFrame) return;
+  if (textShown || frame == lastAppleFrame) return;
   lastAppleFrame = frame;
   uint32_t start = time_us_32();
   stats.lastLines = (uint32_t)a2screen_update(frame);

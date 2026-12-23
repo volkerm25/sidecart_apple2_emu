@@ -9,8 +9,8 @@
  * Emulated so far: the keyboard latch ($C000/$C010), the speaker ($C030,
  * counted), the video switches ($C050-$C057), the game port (buttons
  * $C061-$C063, paddles $C064-$C067 with their timer started at $C070) and
- * the Language Card ($C080-$C08F). No slots yet: their addresses read
- * whatever was last on the bus.
+ * the Language Card ($C080-$C08F), and a Disk II in slot 6 (a2disk.h). The
+ * other slots are empty: their addresses read whatever was last on the bus.
  */
 
 #ifndef A2MACHINE_H

@@ -5,7 +5,8 @@
  * License: GPL v3
  *
  * Flash layout (A2ROMS_FLASH): the system ROM (12 KB) at 0, the character
- * ROM (2 KB) in the sector at 12 KB, then a descriptor sector. The
+ * ROM (2 KB) in the sector at 12 KB, the Disk II's P5 ROM (256 bytes) in
+ * the next, then a descriptor sector. The
  * descriptor is written last, so ROMs whose write did not finish are never
  * used.
  */
@@ -25,13 +26,15 @@ extern uint8_t __a2roms_flash_start[];
 
 #define ROM_SIZE A2MACHINE_ROM_SIZE  // a multiple of FLASH_SECTOR_SIZE
 #define CHAR_OFFSET ROM_SIZE
-#define DESCRIPTOR_OFFSET (CHAR_OFFSET + FLASH_SECTOR_SIZE)
+#define DISK_OFFSET (CHAR_OFFSET + FLASH_SECTOR_SIZE)
+#define DESCRIPTOR_OFFSET (DISK_OFFSET + FLASH_SECTOR_SIZE)
 #define AREA_SIZE (DESCRIPTOR_OFFSET + FLASH_SECTOR_SIZE)
-#define DESCRIPTOR_MAGIC 0x32524132u  // "2AR2"
+#define DESCRIPTOR_MAGIC 0x33524132u  // "2AR3": with the P5 ROM
 
 typedef struct {
   uint32_t magic;
   uint32_t hasChar;  // 1 if the character ROM is at CHAR_OFFSET
+  uint32_t hasDisk;  // 1 if the P5 ROM is at DISK_OFFSET
 } Descriptor;
 
 #define DESCRIPTOR \
@@ -41,6 +44,9 @@ static const char *const romNames[] = {"apple2plus.rom", "apple2p.rom",
                                        "apple2_plus.rom"};
 static const char *const charNames[] = {"apple2plus_char.rom",
                                         "apple2plus.chr"};
+static const char *const diskNames[] = {"disk2.rom", "341-0027.rom",
+                                        "disk2_p5.rom", "disk2.bin",
+                                        "341-0027.bin"};
 #define NAMES(list) (sizeof(list) / sizeof(list[0]))
 
 // The 6502 reads the ROM all the time; from flash it would compete with the
@@ -48,6 +54,8 @@ static const char *const charNames[] = {"apple2plus_char.rom",
 static uint8_t romInRam[ROM_SIZE];
 static uint8_t charInRam[A2ROMS_CHAR_SIZE];
 static bool haveChar;
+static uint8_t diskInRam[A2ROMS_DISK_SIZE];
+static bool haveDisk;
 
 // Not initialised, to keep it out of .data; a2roms_load sets it.
 static char statusText[29];
@@ -81,6 +89,29 @@ static bool readTail(FIL *file, uint8_t *dest, uint32_t size,
          f_read(file, dest, size, &got) == FR_OK && got == size;
 }
 
+// The P5 ROM starts with LDX #$20 / LDY #$00 / LDX #$03, the bytes the
+// Autostart ROM looks for when it searches the slots for a disk controller.
+static bool hasP5Id(const uint8_t *p5) {
+  return p5[1] == 0x20 && p5[3] == 0x00 && p5[5] == 0x03;
+}
+
+// Some P5 files are dumps read from the PROM as a programmer sees it, with
+// the controller board's wiring left out: address bits 5 and 7 swapped,
+// data bits 4-7 in reverse order. Put such a file into the order the 6502
+// sees; any other file stays as it is.
+static void fromPromDump(uint8_t *p5) {
+  if (hasP5Id(p5)) return;
+  uint8_t dump[A2ROMS_DISK_SIZE];
+  memcpy(dump, p5, sizeof(dump));
+  for (unsigned a = 0; a < A2ROMS_DISK_SIZE; a++) {
+    unsigned from = (a & 0x5F) | ((a & 0x20) << 2) | ((a & 0x80) >> 2);
+    uint8_t v = dump[from];
+    p5[a] = (uint8_t)((v & 0x0F) | ((v & 0x10) << 3) | ((v & 0x20) << 1) |
+                      ((v & 0x40) >> 1) | ((v & 0x80) >> 3));
+  }
+  if (!hasP5Id(p5)) memcpy(p5, dump, sizeof(dump));  // not such a dump
+}
+
 static void writeFlash(const Descriptor *descriptor) {
   uint32_t offset = (uint32_t)(uintptr_t)__a2roms_flash_start - XIP_BASE;
   uint8_t page[FLASH_PAGE_SIZE];
@@ -92,6 +123,9 @@ static void writeFlash(const Descriptor *descriptor) {
   if (descriptor->hasChar) {
     flash_range_program(offset + CHAR_OFFSET, charInRam, A2ROMS_CHAR_SIZE);
   }
+  if (descriptor->hasDisk) {
+    flash_range_program(offset + DISK_OFFSET, diskInRam, A2ROMS_DISK_SIZE);
+  }
   flash_range_program(offset + DESCRIPTOR_OFFSET, page, sizeof(page));
   restore_interrupts(irq);
 }
@@ -102,7 +136,10 @@ static bool flashMatches(const Descriptor *descriptor) {
          memcmp(__a2roms_flash_start, romInRam, ROM_SIZE) == 0 &&
          (!descriptor->hasChar ||
           memcmp(__a2roms_flash_start + CHAR_OFFSET, charInRam,
-                 A2ROMS_CHAR_SIZE) == 0);
+                 A2ROMS_CHAR_SIZE) == 0) &&
+         (!descriptor->hasDisk ||
+          memcmp(__a2roms_flash_start + DISK_OFFSET, diskInRam,
+                 A2ROMS_DISK_SIZE) == 0);
 }
 
 const uint8_t *a2roms_load(void) {
@@ -131,7 +168,18 @@ const uint8_t *a2roms_load(void) {
     memcpy(charInRam, __a2roms_flash_start + CHAR_OFFSET, A2ROMS_CHAR_SIZE);
     haveChar = true;
   }
-  Descriptor descriptor = {DESCRIPTOR_MAGIC, haveChar ? 1u : 0u};
+  // The P5 ROM, the same way; without it slot 6 is empty.
+  haveDisk = false;
+  if (openFirst(diskNames, NAMES(diskNames), &file, &name)) {
+    haveDisk = readTail(&file, diskInRam, A2ROMS_DISK_SIZE, A2ROMS_DISK_SIZE);
+    f_close(&file);
+    if (haveDisk) fromPromDump(diskInRam);
+  } else if (descriptorValid() && DESCRIPTOR->hasDisk) {
+    memcpy(diskInRam, __a2roms_flash_start + DISK_OFFSET, A2ROMS_DISK_SIZE);
+    haveDisk = true;
+  }
+  Descriptor descriptor = {DESCRIPTOR_MAGIC, haveChar ? 1u : 0u,
+                           haveDisk ? 1u : 0u};
   if (!flashMatches(&descriptor)) {
     writeFlash(&descriptor);
     if (!flashMatches(&descriptor)) {
@@ -139,11 +187,13 @@ const uint8_t *a2roms_load(void) {
       return NULL;
     }
   }
-  snprintf(statusText, sizeof(statusText), "%s",
-           haveChar ? "][+" : "][+, no char ROM");
+  snprintf(statusText, sizeof(statusText), "][+%s%s",
+           haveChar ? "" : ", no char ROM", haveDisk ? "" : ", no P5 ROM");
   return romInRam;
 }
 
 const uint8_t *a2roms_charRom(void) { return haveChar ? charInRam : NULL; }
+
+const uint8_t *a2roms_diskRom(void) { return haveDisk ? diskInRam : NULL; }
 
 const char *a2roms_status(void) { return statusText; }

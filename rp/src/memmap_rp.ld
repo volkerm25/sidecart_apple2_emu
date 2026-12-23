@@ -87,8 +87,10 @@ SECTIONS
         *(.init)
         /* The Apple's machine and 6502 (apple2/a2machine.c, about 7 KB of
            code and an 8 KB jump table) run for every cycle of the Apple
-           and go to RAM below, out of the 16 KB flash cache core 0 uses. */
-        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a: *a2machine.c.o) .text*)
+           and go to RAM below, out of the 16 KB flash cache core 0 uses;
+           so does the Disk II (apple2/a2disk.c), which the 6502 reads in
+           tight loops. */
+        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a: *a2machine.c.o *a2disk.c.o) .text*)
         *(.fini)
         /* Pull all c'tors into .text */
         *crtbegin.o(.ctors)
@@ -108,7 +110,7 @@ SECTIONS
     } > FLASH
 
     .rodata : {
-        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a: *a2machine.c.o) .rodata*)
+        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a: *a2machine.c.o *a2disk.c.o) .rodata*)
         . = ALIGN(4);
         *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.flashdata*)))
         . = ALIGN(4);

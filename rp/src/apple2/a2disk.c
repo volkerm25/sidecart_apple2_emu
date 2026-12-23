@@ -1,0 +1,231 @@
+/**
+ * File: a2disk.c
+ * Description: The Disk II controller and drive (see a2disk.h).
+ * License: GPL v3
+ *
+ * The track format is DOS 3.3's 16-sector format as "Beneath Apple DOS"
+ * describes it: a sync gap, then per sector an address field (D5 AA 96,
+ * volume, track, sector and their checksum in 4-and-4, DE AA EB), a short
+ * gap, the data field (D5 AA AD, 342 6-bit values and a checksum in
+ * 6-and-2, DE AA EB) and a gap before the next sector.
+ */
+
+#include "a2disk.h"
+
+#include <stddef.h>
+
+#define VOLUME 254
+#define HALF_TRACKS (A2DISK_TRACKS * 2)
+#define CYCLES_PER_NIBBLE_SHIFT 5  // 32 cycles
+
+#define GAP1 320  // before sector 0
+#define GAP2 6    // between address and data field
+#define GAP3 27   // after the data field
+#define ADDRESS_FIELD 14
+#define DATA_FIELD 349
+#define SECTOR_NIBBLES (ADDRESS_FIELD + GAP2 + DATA_FIELD + GAP3)
+
+_Static_assert(GAP1 + A2DISK_SECTORS * SECTOR_NIBBLES == A2DISK_TRACK_NIBBLES,
+               "the track's nibbles");
+
+static const uint8_t *slotRom;
+static volatile bool plugged;  // the card is in the slot (see a2disk.h)
+
+// Controller and drive state, core 1 only.
+static uint8_t phases;    // bit n: phase n on
+static int halfTrack;     // 0 .. HALF_TRACKS - 1
+static bool q6, q7;
+static bool drive2;
+static uint32_t lastNibble;  // the nibble number last read, cycle >> 5
+static uint8_t latch;
+
+// Shared with core 0.
+static volatile bool inserted;
+static volatile bool motor;
+static volatile int wantedTrack = -1;
+static volatile int loadedTrack = -1;
+static const uint8_t *volatile trackNibbles;
+
+void a2disk_init(const uint8_t *p5) {
+  slotRom = p5;
+  phases = 0;
+  halfTrack = 0;
+  q6 = q7 = false;
+  drive2 = false;
+  lastNibble = 0;
+  latch = 0;
+  motor = false;
+  wantedTrack = inserted ? 0 : -1;
+}
+
+bool a2disk_available(void) { return slotRom != NULL; }
+
+bool a2disk_present(void) { return plugged && slotRom != NULL; }
+
+uint8_t a2disk_slotRom(uint8_t offset) { return slotRom[offset]; }
+
+static void publishWantedTrack(void) {
+  wantedTrack = (inserted && !drive2) ? halfTrack / 2 : -1;
+}
+
+// A phase turned on pulls the head to the nearest half track that phase
+// holds: half track h sits under phase h mod 4.
+static void stepper(uint8_t phase, bool on) {
+  if (on) {
+    phases |= (uint8_t)(1u << phase);
+    int delta = (phase - halfTrack) & 3;
+    if (delta == 1 && halfTrack < HALF_TRACKS - 1) {
+      halfTrack++;
+    } else if (delta == 3 && halfTrack > 0) {
+      halfTrack--;
+    }
+    publishWantedTrack();
+  } else {
+    phases &= (uint8_t)~(1u << phase);
+  }
+}
+
+static uint8_t readData(uint32_t cycle) {
+  uint32_t nibble = cycle >> CYCLES_PER_NIBBLE_SHIFT;
+  if (nibble == lastNibble) return latch & 0x7F;  // the next not yet in
+  lastNibble = nibble;
+  const uint8_t *track = trackNibbles;
+  if (drive2 || !inserted || loadedTrack != halfTrack / 2 || track == NULL) {
+    latch = 0;
+  } else {
+    latch = track[nibble % A2DISK_TRACK_NIBBLES];
+  }
+  return latch;
+}
+
+uint8_t a2disk_io(uint8_t n, bool read, uint8_t bus, uint32_t cycle) {
+  if (n < 8) {
+    stepper(n >> 1, n & 1);
+  } else {
+    switch (n) {
+      case 0x8:
+        motor = false;
+        break;
+      case 0x9:
+        motor = true;
+        break;
+      case 0xA:
+        drive2 = false;
+        publishWantedTrack();
+        break;
+      case 0xB:
+        drive2 = true;
+        publishWantedTrack();
+        break;
+      case 0xC:
+        q6 = false;
+        break;
+      case 0xD:
+        q6 = true;
+        break;
+      case 0xE:
+        q7 = false;
+        break;
+      default:
+        q7 = true;
+        break;
+    }
+  }
+  if (!read || (n & 1) || q7) return bus;  // writing is not emulated
+  if (q6) return 0x80;                      // write protected
+  return readData(cycle);
+}
+
+void a2disk_insert(bool in) {
+  if (in) plugged = true;
+  loadedTrack = -1;
+  inserted = in;
+  wantedTrack = (in && !drive2) ? halfTrack / 2 : -1;
+}
+
+int a2disk_wantedTrack(void) { return wantedTrack; }
+
+int a2disk_loadedTrack(void) { return loadedTrack; }
+
+void a2disk_setTrack(int track, const uint8_t *nibbles) {
+  if (track < 0) {
+    loadedTrack = -1;
+    return;
+  }
+  trackNibbles = nibbles;
+  loadedTrack = track;
+}
+
+bool a2disk_motorOn(void) { return motor; }
+
+// 6-bit values to disk bytes.
+static const uint8_t writeTable[64] = {
+    0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6, 0xA7, 0xAB, 0xAC,
+    0xAD, 0xAE, 0xAF, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB9, 0xBA,
+    0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xCB, 0xCD, 0xCE, 0xCF, 0xD3, 0xD6,
+    0xD7, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF, 0xE5, 0xE6, 0xE7,
+    0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF, 0xF2, 0xF3, 0xF4, 0xF5,
+    0xF6, 0xF7, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF};
+
+static uint8_t *put44(uint8_t *p, uint8_t value) {
+  *p++ = (uint8_t)((value >> 1) | 0xAA);
+  *p++ = (uint8_t)(value | 0xAA);
+  return p;
+}
+
+static uint8_t *putFill(uint8_t *p, int count) {
+  while (count-- > 0) *p++ = 0xFF;
+  return p;
+}
+
+void a2disk_nibblizeSector(uint8_t *out, int track, int sector,
+                           const uint8_t *data) {
+  uint8_t *p = out + (sector == 0 ? 0 : GAP1 + sector * SECTOR_NIBBLES);
+  if (sector == 0) p = putFill(p, GAP1);
+
+  *p++ = 0xD5;
+  *p++ = 0xAA;
+  *p++ = 0x96;
+  p = put44(p, VOLUME);
+  p = put44(p, (uint8_t)track);
+  p = put44(p, (uint8_t)sector);
+  p = put44(p, (uint8_t)(VOLUME ^ track ^ sector));
+  *p++ = 0xDE;
+  *p++ = 0xAA;
+  *p++ = 0xEB;
+  p = putFill(p, GAP2);
+
+  // 6-and-2: 86 values with the low two bits of each byte (byte i in bits
+  // 0-1 of value i mod 86, shifted by 2 for each 86, each pair swapped),
+  // then the 256 bytes' upper six bits. Each value goes out XORed with the
+  // one before; the last value itself is the checksum.
+  uint8_t values[342];
+  for (int i = 0; i < 86; i++) values[i] = 0;
+  for (int i = 0; i < 256; i++) {
+    uint8_t v = data[i];
+    uint8_t low = (uint8_t)(((v & 1) << 1) | ((v >> 1) & 1));
+    values[i % 86] |= (uint8_t)(low << (2 * (i / 86)));
+    values[86 + i] = v >> 2;
+  }
+  *p++ = 0xD5;
+  *p++ = 0xAA;
+  *p++ = 0xAD;
+  uint8_t last = 0;
+  for (int i = 0; i < 342; i++) {
+    *p++ = writeTable[values[i] ^ last];
+    last = values[i];
+  }
+  *p++ = writeTable[last];
+  *p++ = 0xDE;
+  *p++ = 0xAA;
+  *p++ = 0xEB;
+  (void)putFill(p, GAP3);
+}
+
+int a2disk_imageSector(int sector, bool prodosOrder) {
+  static const uint8_t dosOrder[16] = {0, 7, 14, 6,  13, 5,  12, 4,
+                                       11, 3, 10, 2, 9,  1,  8,  15};
+  static const uint8_t prodos[16] = {0, 8,  1, 9,  2, 10, 3, 11,
+                                     4, 12, 5, 13, 6, 14, 7, 15};
+  return (prodosOrder ? prodos : dosOrder)[sector & 15];
+}

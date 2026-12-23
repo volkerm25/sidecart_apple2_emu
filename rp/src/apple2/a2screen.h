@@ -50,6 +50,13 @@ void a2screen_setCharRom(const uint8_t *charRom);
 // Returns the number of lines converted.
 int a2screen_update(uint32_t appleFrame);
 
+// Show count rows of text (40 columns, upper case; at most 24 rows) in
+// place of the picture, row invertRow (or none: -1) in inverse, with the
+// character ROM, which must be there. The picture stays away until
+// a2screen_showPicture.
+void a2screen_showText(const char *const rows[], int count, int invertRow);
+void a2screen_showPicture(void);
+
 #ifndef A2_HOST_TEST
 // Pick a new boot number for the window (see a2window.h). Call before the
 // ST can read the window.
