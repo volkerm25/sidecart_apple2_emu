@@ -7,8 +7,9 @@
  * License: GPL v3
  *
  * Emulated so far: the keyboard latch ($C000/$C010), the speaker ($C030,
- * counted), the video switches ($C050-$C057) and the Language Card
- * ($C080-$C08F). No slots, paddles or buttons yet: their addresses read
+ * counted), the video switches ($C050-$C057), the game port (buttons
+ * $C061-$C063, paddles $C064-$C067 with their timer started at $C070) and
+ * the Language Card ($C080-$C08F). No slots yet: their addresses read
  * whatever was last on the bus.
  */
 
@@ -53,6 +54,12 @@ void a2machine_frame(void);
 // next one would overwrite it. a2machine_key latches an ASCII code.
 bool a2machine_keyPending(void);
 void a2machine_key(uint8_t ascii);
+
+// The game port, safe to call from the other core: paddle n (0-3) at 0-255
+// (255 when none is plugged in, the power-on value), and the buttons, bit n
+// for button n (0-2) down.
+void a2machine_setPaddle(int n, uint8_t value);
+void a2machine_setButtons(uint8_t down);
 
 void a2machine_getRegs(A2MachineRegs *regs);
 uint8_t a2machine_videoMode(void);

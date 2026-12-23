@@ -188,6 +188,12 @@ int main(int argc, char **argv) {
   }
 
   a2machine_init(rom);
+  // A joystick held left and centred vertically, its button down, so that
+  // PRINT PDL(0);PDL(1);PEEK(49249) shows the game port: about 0, 128 and
+  // a value of 128 or more.
+  a2machine_setPaddle(0, 0);
+  a2machine_setPaddle(1, 128);
+  a2machine_setButtons(0x01);
   a2screen_init();
   a2screen_setCharRom(argc > 5 ? charRom : NULL);
   // A second to boot first: the Monitor's reset routine clears the keyboard

@@ -48,6 +48,13 @@ void a2host_stop(void);
 // ][+ has none). What does not fit in the queue is dropped.
 void a2host_type(const char *text);
 
+// Core 0: queue one key as it is (an Apple code, $00-$7F). False when the
+// queue is full and the key was dropped.
+bool a2host_key(uint8_t ascii);
+
+// Core 0: press the RESET key; core 1 does it before its next frame.
+void a2host_reset(void);
+
 // Frames the Apple has finished since the start (core 0).
 uint32_t a2host_frames(void);
 

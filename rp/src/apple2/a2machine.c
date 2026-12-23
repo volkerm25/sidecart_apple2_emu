@@ -48,6 +48,17 @@ static uint8_t keyLatch;  // bit 7: a key not yet taken
 static uint8_t video;     // A2MACHINE_VIDEO_*
 static uint32_t speakerClicks;
 
+// Cycles since power on at the start of the frame being emulated.
+static uint32_t frameCycle;
+
+// Game port, set by core 0 while core 1 runs. A paddle's timer runs for
+// about 11 cycles per step of its value after $C070 starts it: the
+// Monitor's PREAD loop counts one step per 11 cycles.
+#define PADDLE_CYCLES_PER_STEP 11
+static volatile uint8_t paddle[4];
+static volatile uint8_t buttons;  // bit n: button n down
+static uint32_t paddleTrigger;    // the cycle $C070 was last touched
+
 static void mapLanguageCard(void) {
   uint8_t *d000 = lcRam + (lcBank2 ? 0x1000 : 0x0000);
   readPage[0] = lcReadRam ? d000 : rom;
@@ -79,7 +90,7 @@ static void languageCard(uint8_t n, bool read) {
 
 // $C000-$CFFF. Reads the switches do not answer leave the data bus as it
 // was (the real machine shows the byte the video circuit last fetched).
-static void io(mos6502cpu_t *c, uint16_t addr) {
+static void io(mos6502cpu_t *c, uint16_t addr, uint32_t cycle) {
   if (addr >= 0xC100) return;  // slot ROMs: no cards yet
   uint8_t n = addr & 0x0F;
   switch (addr & 0xF0) {
@@ -107,6 +118,21 @@ static void io(mos6502cpu_t *c, uint16_t addr) {
         }
       }
       break;
+    case 0x60:  // game port inputs in bit 7; bits 0-6 stay as they were
+      if (c->rw) {
+        bool high = false;
+        if (n >= 1 && n <= 3) {
+          high = (buttons >> (n - 1)) & 1;
+        } else if (n >= 4 && n <= 7) {
+          high = cycle - paddleTrigger <
+                 (uint32_t)paddle[n - 4] * PADDLE_CYCLES_PER_STEP;
+        }
+        c->data = (uint8_t)((c->data & 0x7F) | (high ? 0x80 : 0));
+      }
+      break;
+    case 0x70:  // start the paddle timers
+      paddleTrigger = cycle;
+      break;
     case 0x80:
       languageCard(n, c->rw);
       break;
@@ -115,7 +141,7 @@ static void io(mos6502cpu_t *c, uint16_t addr) {
   }
 }
 
-static inline void bus(mos6502cpu_t *c) {
+static inline void bus(mos6502cpu_t *c, uint32_t cycle) {
   uint16_t addr = c->addr;
   if (addr < 0xC000) {
     if (c->rw) {
@@ -131,7 +157,7 @@ static inline void bus(mos6502cpu_t *c) {
       writePage[page][addr & 0x0FFF] = c->data;
     }
   } else {
-    io(c, addr);
+    io(c, addr, frameCycle + cycle);
   }
 }
 
@@ -148,6 +174,10 @@ void a2machine_init(const uint8_t *romImage) {
   keyLatch = 0;
   video = A2MACHINE_VIDEO_TEXT;
   speakerClicks = 0;
+  frameCycle = 0;
+  paddleTrigger = 0;
+  for (int i = 0; i < 4; i++) paddle[i] = 255;  // no paddle: the timer runs out
+  buttons = 0;
   mos6502cpu_init(&cpu, &(mos6502cpu_desc_t){0});  // starts with a reset
 }
 
@@ -155,15 +185,22 @@ void a2machine_reset(void) { MOS6502CPU_RESET(&cpu); }
 
 void a2machine_frame(void) {
   mos6502cpu_t *c = &cpu;
-  for (int i = 0; i < A2MACHINE_CYCLES_PER_FRAME; i++) {
+  for (uint32_t i = 0; i < A2MACHINE_CYCLES_PER_FRAME; i++) {
     mos6502cpu_tick(c);
-    bus(c);
+    bus(c, i);
   }
+  frameCycle += A2MACHINE_CYCLES_PER_FRAME;
 }
 
 bool a2machine_keyPending(void) { return (keyLatch & 0x80) != 0; }
 
 void a2machine_key(uint8_t ascii) { keyLatch = (uint8_t)(ascii | 0x80); }
+
+void a2machine_setPaddle(int n, uint8_t value) {
+  if (n >= 0 && n < 4) paddle[n] = value;
+}
+
+void a2machine_setButtons(uint8_t down) { buttons = down & 0x07; }
 
 void a2machine_getRegs(A2MachineRegs *regs) {
   regs->pc = cpu.PC;

@@ -118,6 +118,28 @@ P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei stat
   und SELECT wie vorgesehen. Core 1 unverändert 59,9 fps, Last 54 % (die Umwandlung
   läuft auf core 0). RAM nach dem 32-KB-Heap: ~7,1 KB frei.
 
+## 2c. Phase 2 (erledigt 2026-12-23, auf dem Gerät getestet)
+
+- **Tastatur über TOS**, nicht über einen eigenen ACIA-Handler wie im CPC-Projekt:
+  der ][+ braucht nur ASCII-Zeichen, keine Matrix. TOS liefert sie mit der
+  Belegung des ST (deutsch), Shift, Ctrl, Caps Lock und Wiederholung; der
+  Tastenklick ist im Viewer aus (conterm). Bis zu sechs Tasten pro Bild.
+- **Joystick über Kbdvbase:** `joyvec` (Port 1 im dritten Byte des Pakets – auf
+  dem Gerät bestätigt) und `mousevec` (in TOS' Mausmodus kommt der Feuerknopf als
+  Maustaste), beide reichen an TOS weiter.
+- `A2INPUT_CMD` ($6401, `rp/src/apple2/a2input.h`): Folgenummer, Tastenzahl,
+  Joystick, sechs Tasten (Scancode + ASCII). Eine Wiederholung mit derselben Nummer
+  tippt nicht noch einmal. Mega-STE-Cache um jeden Sendevorgang aus.
+- RP: Kleinbuchstaben → groß, Cursortasten → $08/$15/$0B/$0A, **F9 = RESET**,
+  Zeichen ab $60 (Umlaute, DEL) verworfen. Joystick → Paddle 0/1 auf 0/128/255,
+  Feuer → Knopf 0.
+- `a2machine.c`: Gameport – Knöpfe $C061–$C063, Paddles $C064–$C067 mit Zeitglied ab
+  $C070 (11 Takte pro Schritt, wie die PREAD-Schleife), ohne Paddle 255.
+  Host-Test: `PRINT PDL(0);PDL(1);PDL(2);PEEK(49249)` → `0 128 255 192`.
+- Setup-Menü wieder in 24 Zeilen (Optionen auf zwei Zeilen wie im CPC-Projekt);
+  vorher scrollte es, und die Live-Zeilen (SD-Karte, SELECT) erschienen doppelt.
+- Cartridge-Code 3.902 von 8.192 Byte, RP-RAM +16 Byte.
+
 ## 3. Abbildung auf den ST
 
 - **Bild:** Apple II 280 × 192 (Text 40 × 24 mit 7 × 8 Zeichen, Lo-Res 40 × 48, Hi-Res

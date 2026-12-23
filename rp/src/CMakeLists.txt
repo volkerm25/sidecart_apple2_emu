@@ -163,7 +163,8 @@ target_sources(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2machine.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2roms.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2host.c
-    ${CMAKE_CURRENT_LIST_DIR}/apple2/a2screen.c)
+    ${CMAKE_CURRENT_LIST_DIR}/apple2/a2screen.c
+    ${CMAKE_CURRENT_LIST_DIR}/apple2/a2input.c)
 set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/apple2/a2machine.c
     PROPERTIES INCLUDE_DIRECTORIES "${RELOAD_SRC}")
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apple2)

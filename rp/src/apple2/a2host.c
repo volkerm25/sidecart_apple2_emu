@@ -26,6 +26,9 @@ static char typeQueue[TYPE_QUEUE_SIZE];
 static volatile uint32_t typeHead = 0;
 static volatile uint32_t typeTail = 0;
 
+// Set by core 0, cleared by core 1 once it pressed RESET.
+static volatile bool resetRequested = false;
+
 static void typeNextKey(void) {
   uint32_t tail = typeTail;
   if (tail == typeHead || a2machine_keyPending()) return;
@@ -69,6 +72,10 @@ static void core1Main(void) {
   uint32_t busyUs = 0;
   hostRunning = true;
   while (true) {
+    if (resetRequested) {
+      a2machine_reset();
+      resetRequested = false;
+    }
     typeNextKey();
     uint32_t frameStartUs = time_us_32();
     a2machine_frame();
@@ -91,18 +98,24 @@ void a2host_stop(void) {
 }
 
 void a2host_type(const char *text) {
-  uint32_t head = typeHead;
   for (; *text != '\0'; text++) {
-    if (head - typeTail >= TYPE_QUEUE_SIZE) break;
     char ch = *text;
     if (ch == '\n') ch = '\r';
     if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
-    typeQueue[head % TYPE_QUEUE_SIZE] = ch;
-    head++;
+    if (!a2host_key((uint8_t)ch)) break;
   }
-  __dmb();
-  typeHead = head;
 }
+
+bool a2host_key(uint8_t ascii) {
+  uint32_t head = typeHead;
+  if (head - typeTail >= TYPE_QUEUE_SIZE) return false;
+  typeQueue[head % TYPE_QUEUE_SIZE] = (char)ascii;
+  __dmb();  // the key is written before typeHead moves
+  typeHead = head + 1;
+  return true;
+}
+
+void a2host_reset(void) { resetRequested = true; }
 
 uint32_t a2host_frames(void) { return frameCount; }
 

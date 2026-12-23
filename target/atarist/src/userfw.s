@@ -24,9 +24,16 @@
 ; stay black. The Shifter runs at 60 Hz, the Apple's rate, while the viewer
 ; runs, and goes back to the desktop's rate when it leaves.
 ;
-; Keyboard: TOS keeps it. The viewer reads TOS's key buffer once a frame
-; and leaves on F10; other keys are dropped (they do not reach the Apple
-; yet).
+; Keyboard: TOS keeps it, so its keyboard layout, Shift, Control, Caps
+; Lock and key repeat apply; the key click is off while the viewer runs.
+; Once a frame the viewer takes up to six keys from TOS's buffer, F10 leaves.
+; Joystick: TOS's joystick vector (Kbdvbase) gives the directions of the
+; joystick port; its fire button arrives in TOS's mouse mode as a mouse
+; button, so the mouse vector notes the buttons, then both pass on to TOS's
+; handlers. When there are keys, or the joystick changed, the viewer sends
+; them as A2INPUT_CMD (rp/src/apple2/a2input.h has the layout and what the
+; RP makes of them) with a new sequence number, so that the RP types the
+; keys of a retried command only once.
 ;
 ; SELECT restarts the RP, which takes the cartridge away for a moment and
 ; then holds the setup menu. So the viewer copies itself into its RAM block
@@ -66,15 +73,27 @@ ST_PENDING		equ ST_BACK+2			; word: frame number read before the pass
 ST_BOOT_ID		equ ST_PENDING+2		; word: BOOT_ID_ADDR at the start
 ST_TOS_SCREEN		equ ST_BOOT_ID+2		; long: TOS's screen
 ST_SYNC			equ ST_TOS_SCREEN+4		; byte: TOS's sync mode (50/60 Hz)
-ST_SCREEN_SPAN		equ ST_SYNC+2
+ST_CONTERM		equ ST_SYNC+1			; byte: TOS's conterm
+ST_KBDV			equ ST_CONTERM+1		; long: TOS's Kbdvbase table
+ST_SEQ			equ ST_KBDV+4			; word: the last command's number
+ST_JOY_SENT		equ ST_SEQ+2			; word: the joystick last sent
+ST_KEYS			equ ST_JOY_SENT+2		; MAX_KEYS words
+ST_CACHE		equ ST_KEYS+2*MAX_KEYS			; byte: the Mega STE's cache setting
+ST_SCREEN_SPAN		equ ST_CACHE+2
 ST_CODE			equ ST_SCREEN_SPAN+2*ST_SCREEN_BYTES+512
 RAM_BUFFER_SIZE		equ ST_CODE+(userfw_end-userfw)
 
 SCANCODE_F10		equ $44
+MAX_KEYS		equ 6
+A2INPUT_CMD		equ $6401			; must match rp/src/apple2/a2input.h
+KBDV_MOUSEVEC		equ 16				; offsets in the Kbdvbase table
+KBDV_JOYVEC		equ 24
+CONTERM			equ $484			; bit 0: key click
 
 XB_Physbase		equ 2
 XB_Getrez		equ 4
 XB_Setpalette		equ 6
+XB_Kbdvbase		equ 34
 Bconstat		equ 1
 CON			equ 2
 FRCLOCK			equ $466		; VBL counter
@@ -160,6 +179,41 @@ userfw:
 	cmp.w	#16, d7
 	bne.s	.save_pal
 
+	; Keys and joystick (see the top). Keys typed before the start, the
+	; Return that started the viewer among them, are dropped.
+.flush:
+	move.w	#CON, -(sp)
+	move.w	#Bconstat, -(sp)
+	trap	#13
+	addq.l	#4, sp
+	tst.w	d0
+	beq.s	.flushed
+	bsr	wait_key
+	bra.s	.flush
+.flushed:
+	move.w	FRCLOCK+2.w, ST_SEQ(a4)	; unlikely to be the RP's last number
+	move.w	#-1, ST_JOY_SENT(a4)	; send the joystick at the first frame
+	move.w	#XB_Kbdvbase, -(sp)
+	trap	#14
+	addq.l	#2, sp
+	move.l	d0, a0
+	move.l	a0, ST_KBDV(a4)
+	lea	joy_state(pc), a1
+	clr.w	(a1)			; joy_state, mouse_buttons
+	move.w	sr, -(sp)
+	move.w	#$2700, sr
+	move.b	CONTERM.w, ST_CONTERM(a4)
+	bclr	#0, CONTERM.w
+	lea	old_joyvec(pc), a1
+	move.l	KBDV_JOYVEC(a0), (a1)
+	lea	old_mousevec(pc), a1
+	move.l	KBDV_MOUSEVEC(a0), (a1)
+	lea	joy_handler(pc), a1
+	move.l	a1, KBDV_JOYVEC(a0)
+	lea	mouse_handler(pc), a1
+	move.l	a1, KBDV_MOUSEVEC(a0)
+	move.w	(sp)+, sr
+
 	; 60 Hz from the next frame on.
 	move.b	SYNC_MODE.w, ST_SYNC(a4)
 	bsr	wait_vbl
@@ -216,20 +270,75 @@ userfw:
 	cmp.w	ST_BOOT_ID(a4), d0
 	bne	rp_restarted
 
-	; Keys from TOS's buffer: F10 leaves, the others are dropped.
+	; Up to MAX_KEYS keys from TOS's buffer (F10 leaves), as words of
+	; scancode and ASCII code in ST_KEYS; d3 counts them (the traps keep
+	; d3-d7).
+	moveq	#0, d3
 .keys:
+	cmp.w	#MAX_KEYS, d3
+	beq.s	.keys_done
 	move.w	#CON, -(sp)
 	move.w	#Bconstat, -(sp)
 	trap	#13
 	addq.l	#4, sp
 	tst.w	d0
-	beq	.frame
+	beq.s	.keys_done
 	bsr	wait_key
-	swap	d0
-	cmp.b	#SCANCODE_F10, d0
-	bne.s	.keys
+	move.l	d0, d7
+	swap	d7			; the scancode
+	cmp.b	#SCANCODE_F10, d7
+	beq	.leave
+	lsl.w	#8, d7
+	move.b	d0, d7
+	move.w	d3, d0
+	add.w	d0, d0
+	move.w	d7, ST_KEYS(a4,d0.w)
+	addq.w	#1, d3
+	bra.s	.keys
+.keys_done:
+	; The joystick: directions, and fire from either source.
+	moveq	#0, d7
+	move.b	joy_state(pc), d7
+	and.b	#$8f, d7
+	move.b	mouse_buttons(pc), d0
+	beq.s	.no_fire
+	or.b	#$80, d7
+.no_fire:
+	tst.w	d3
+	bne.s	.send
+	cmp.w	ST_JOY_SENT(a4), d7
+	beq	.frame
+.send:
+	; d3: number, keys and joystick; d4-d6: the keys (unused ones are
+	; sent too and ignored).
+	addq.w	#1, ST_SEQ(a4)
+	lsl.w	#8, d3
+	or.w	d7, d3
+	swap	d3
+	move.w	ST_SEQ(a4), d3
+	swap	d3
+	movem.l	ST_KEYS(a4), d4-d6
+	megaste_cache_off ST_CACHE(a4)
+	send_sync A2INPUT_CMD,16
+	megaste_cache_back ST_CACHE(a4)
+	move.w	#-1, ST_JOY_SENT(a4)	; failed: the joystick again next frame
+	tst.w	d0
+	bne	.frame
+	moveq	#0, d7
+	move.b	d3, d7
+	move.w	d7, ST_JOY_SENT(a4)
+	bra	.frame
 
-	; Back to the desktop: TOS's rate, screen and palette, free the block.
+.leave:
+	; Back to the desktop: TOS's keyboard vectors and key click, rate,
+	; screen and palette, free the block.
+	move.l	ST_KBDV(a4), a0
+	move.w	sr, -(sp)
+	move.w	#$2700, sr
+	move.l	old_joyvec(pc), KBDV_JOYVEC(a0)
+	move.l	old_mousevec(pc), KBDV_MOUSEVEC(a0)
+	move.b	ST_CONTERM(a4), CONTERM.w
+	move.w	(sp)+, sr
 	bsr	wait_vbl
 	move.b	ST_SYNC(a4), SYNC_MODE.w
 	move.l	ST_TOS_SCREEN(a4), d0
@@ -272,6 +381,36 @@ rp_restarted:
 .not_back:
 	moveq	#0, d7
 	bra.s	.wait_back
+
+; TOS's joystick vector, called from its IKBD interrupt with a0 at the
+; joystick packet: the joystick port is its third byte (bit 0 up, 1 down,
+; 2 left, 3 right, 7 fire). The mouse vector, called the same way: the
+; header's bits 0-1 are the mouse buttons, where TOS's mouse mode puts the
+; joystick port's fire button. Both run as part of the RAM copy and go on
+; to TOS's handlers.
+joy_handler:
+	move.l	a1, -(sp)
+	lea	joy_state(pc), a1
+	move.b	2(a0), (a1)
+	move.l	(sp)+, a1
+	move.l	old_joyvec(pc), -(sp)
+	rts
+mouse_handler:
+	move.l	a1, -(sp)
+	lea	mouse_buttons(pc), a1
+	move.b	(a0), (a1)
+	and.b	#$03, (a1)
+	move.l	(sp)+, a1
+	move.l	old_mousevec(pc), -(sp)
+	rts
+old_joyvec:
+	dc.l	0
+old_mousevec:
+	dc.l	0
+joy_state:
+	dc.b	0
+mouse_buttons:
+	dc.b	0
 
 ; Copy one 160-byte line from a0 to a1 and advance both. Destroys d0-d2,
 ; d4, d6-d7, a3-a6.
