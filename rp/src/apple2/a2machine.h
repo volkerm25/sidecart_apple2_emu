@@ -19,6 +19,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "a2disk.h"  // A2StateIo
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -78,6 +80,15 @@ uint32_t a2machine_speakerClicks(void);
 #define A2MACHINE_SPEAKER_SLOTS 128
 #define A2MACHINE_SPEAKER_SLOT_CYCLES 133
 const uint16_t *a2machine_speakerSlots(void);
+
+// Saved states, core 1 stopped between frames: the 6502, RAM, Language
+// Card, switches and the Disk II (a2disk_state), written or read through
+// io; a2machine_stateSize is how many bytes that is. A state is an image of
+// this build's structures: a file of another size is from another version.
+// After a failed load the Apple must be switched off and on.
+bool a2machine_saveState(A2StateIo io);
+bool a2machine_loadState(A2StateIo io);
+unsigned a2machine_stateSize(void);
 
 // Row (0-23) of the text page on display as ASCII, inverse and flashing
 // characters as normal ones: 40 characters and a terminating zero.

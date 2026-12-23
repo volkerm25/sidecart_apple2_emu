@@ -192,6 +192,27 @@ P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei stat
   dafür nicht mehr zurück ins Setup-Menü.
 - Cartridge-Code 4.234 Byte.
 
+## 2f. Spielstände F7/F8 (erledigt 2026-12-23, auf dem Gerät getestet)
+
+- F7 im Viewer sichert den ganzen Apple nach `/apple2/states/<Spiel>.a2s`, F8 lädt
+  ihn, wie im CPC-Projekt. Das Spiel ist die Disk, die zuletzt mit RETURN gebootet
+  wurde (oder mit SPACE eingelegt, wenn noch keine gebootet war); so bleibt es bei
+  einem Stand, auch wenn ein Spiel die Disk wechselt.
+- `a2state.c`: Kopf (Kennung `A2STATE1`, Größe, Name der Disk in Laufwerk 1), dann
+  der Zustand: `a2machine.c` `transferState` (6502, 48 KB RAM, 16 KB Language Card,
+  Schalter, Zeitpunkte) und `a2disk_state` (Stepper, Kopf, Q6/Q7, Latch, Motor),
+  eine Feldliste für beide Richtungen, 65.638 Byte. Der Game-Port ist nicht dabei
+  (er ist der Joystick, wie er jetzt ist). Andere Größe → „STATE FROM ANOTHER
+  VERSION“; ändern sich Felder bei gleicher Größe, die Kennung hochzählen.
+- Anders als beim CPC muss nicht auf eine Lücke gewartet werden: der Disk II hat
+  keinen Zustand außer Kopf und Latch, die Spur bringt `a2drive` nach dem Laden neu.
+  `a2host_pause` wartet, bis core 1 zwischen zwei Frames steht.
+- Erst `state.tmp`, dann ersetzt es den alten Stand. Eine Zeile oben im Bild
+  (`a2screen_setMessage`, invers) sagt 2 s lang, was passiert ist.
+- Host-Test: Selbsttest und `A2TEST_STATE=n a2test …` sichern, laufen n Frames,
+  laden, laufen dieselben n Frames und vergleichen RAM, Register und Bild (Lode
+  Runner, Guild of Thieves, auch mitten im Laden von der Disk: gleich).
+
 ## 3. Abbildung auf den ST
 
 - **Bild:** Apple II 280 × 192 (Text 40 × 24 mit 7 × 8 Zeichen, Lo-Res 40 × 48, Hi-Res

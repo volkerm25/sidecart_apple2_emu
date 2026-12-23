@@ -17,8 +17,8 @@
  *
  * Keys: lower case becomes upper case (the ][+ has none), the cursor keys
  * give the Apple's arrow codes, F9 is RESET; codes the ][+ keyboard cannot
- * produce are dropped. F10, and every key while the disk menu (a2menu.h)
- * is open, go to the menu instead, as scancodes. The joystick drives
+ * produce are dropped. F7, F8 and F10, and every key while the disk menu
+ * (a2menu.h) is open, go to the menu instead, as scancodes. The joystick drives
  * paddles 0 (left/right) and 1 (up/down) to 0, 128 or 255, and its fire
  * button is button 0.
  */
@@ -30,6 +30,8 @@
 #include <stdint.h>
 
 #define A2INPUT_CMD 0x6401  // must match userfw.s
+#define A2INPUT_SCAN_F7 0x41
+#define A2INPUT_SCAN_F8 0x42
 #define A2INPUT_SCAN_F10 0x44
 
 // Register the command with chandler (after chandler_init), and publish the

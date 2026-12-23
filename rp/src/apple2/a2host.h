@@ -63,6 +63,11 @@ void a2host_powerCycle(void);
 // go on. A RESET or power cycle asked for meanwhile still happens.
 void a2host_setPaused(bool on);
 
+// Core 0: stop the Apple between two frames and wait until it stands
+// still, as a saved state needs. False (and it runs on) if it did not stop
+// within 100 ms. a2host_setPaused(false) lets it go on.
+bool a2host_pause(void);
+
 // Frames the Apple has finished since the start (core 0).
 uint32_t a2host_frames(void);
 

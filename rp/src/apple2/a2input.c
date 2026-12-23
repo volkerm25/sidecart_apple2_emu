@@ -98,7 +98,7 @@ static void commandCb(TransmissionProtocol *protocol, uint16_t *payloadPtr) {
       uint16_t key = (uint16_t)(k == 0 ? pair >> 16 : pair);
       uint8_t scan = (uint8_t)(key >> 8);
       if (scan == A2INPUT_SCAN_F10) toMenu = true;
-      if (toMenu) {
+      if (toMenu || scan == A2INPUT_SCAN_F7 || scan == A2INPUT_SCAN_F8) {
         queueMenuKey(scan);
         continue;
       }

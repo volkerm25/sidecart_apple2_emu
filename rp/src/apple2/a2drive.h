@@ -21,6 +21,8 @@
 
 #define A2DRIVE_FOLDER A2_FOLDER
 #define A2DRIVE_NIB_BYTES (A2DISK_TRACKS * A2DISK_TRACK_NIBBLES)
+// The longest image name the drive takes, with its terminating zero.
+#define A2DRIVE_NAME_SIZE 128
 
 #ifdef __cplusplus
 extern "C" {

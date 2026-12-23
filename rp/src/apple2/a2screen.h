@@ -57,6 +57,10 @@ int a2screen_update(uint32_t appleFrame);
 void a2screen_showText(const char *const rows[], int count, int invertRow);
 void a2screen_showPicture(void);
 
+// One row of text (as for a2screen_showText) in inverse over the picture's
+// first eight lines, or none (NULL). The character ROM must be there.
+void a2screen_setMessage(const char *text);
+
 #ifndef A2_HOST_TEST
 // Pick a new boot number for the window (see a2window.h). Call before the
 // ST can read the window.

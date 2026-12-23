@@ -10,6 +10,11 @@
  * puts it in without that (the next disk of a program), E empties the
  * drive, R presses RESET, Q returns the ST to the desktop, F10 or Esc
  * closes the menu.
+ *
+ * Outside the menu, F7 saves the running Apple (a2state.h) as
+ * A2STATE_FOLDER/<game>.a2s, the game being the disk last booted with
+ * RETURN (or put in with SPACE when none was), and F8 loads it, with the
+ * disk that was in drive 1. A row over the picture says what happened.
  */
 
 #ifndef A2MENU_H

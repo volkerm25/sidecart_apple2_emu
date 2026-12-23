@@ -18,7 +18,7 @@ static FIL file;  // small: FF_FS_TINY keeps the sector buffer in the volume
 static bool fileOpen = false;
 static bool prodosOrder = false;
 static bool nibbleImage = false;  // .nib: the tracks as nibbles already
-static char shownName[40];
+static char shownName[A2DRIVE_NAME_SIZE];
 static int failedTrack = -1;  // a track that could not be read, not retried
 
 // The track's nibbles, from the heap at the first insert.
@@ -38,6 +38,7 @@ bool a2drive_isImage(const char *name, uint32_t size) {
 
 const char *a2drive_insert(const char *name) {
   a2drive_eject();
+  if (strlen(name) >= A2DRIVE_NAME_SIZE) return "The image's name is too long.";
   if (nibbles == NULL) {
     nibbles = malloc(A2DISK_TRACK_NIBBLES);
     if (nibbles == NULL) return "No memory for the track.";

@@ -23,7 +23,9 @@
 #include "a2machine.h"
 #include "a2roms.h"
 #include "a2screen.h"
+#include "a2state.h"
 #include "ff.h"
+#include "pico/time.h"
 
 #define ROWS 24
 #define COLS 40
@@ -50,6 +52,12 @@ static int selected;   // index of the chosen image
 // menu is closed).
 static char **names;
 static char message[COLS + 1];
+// The game the saved state is named after (see a2menu.h), "" for none.
+static char gameName[A2DRIVE_NAME_SIZE];
+// The row over the picture after F7 or F8, until statusUntil.
+#define STATUS_MS 2000
+static bool statusShown;
+static absolute_time_t statusUntil;
 
 static void freeNames(void) {
   free(names);  // the pointers and the names are one block
@@ -143,14 +151,57 @@ static void render(void) {
   }
   snprintf(text[21], COLS + 1, "%s", message);
   snprintf(text[22], COLS + 1, "RETURN BOOT  SPACE INSERT  F10/ESC BACK");
-  snprintf(text[23], COLS + 1, "E EJECT  R RESET  Q QUIT TO THE DESKTOP");
+  snprintf(text[23], COLS + 1, "E EJECT R RESET Q DESKTOP F7/F8 STATE");
   for (int i = 0; i < ROWS; i++) rows[i] = text[i];
   int invertRow =
       (fileCount > 0) ? LIST_FIRST_ROW + (selected - pageStart) : -1;
   a2screen_showText(rows, ROWS, invertRow);
 }
 
+static void showStatus(const char *text) {
+  a2screen_setMessage(text);
+  statusShown = true;
+  statusUntil = make_timeout_time_ms(STATUS_MS);
+}
+
+static void hideStatus(void) {
+  if (!statusShown) return;
+  a2screen_setMessage(NULL);
+  statusShown = false;
+}
+
+#define STATE_PATH_SIZE \
+  (sizeof(A2STATE_FOLDER) + A2DRIVE_NAME_SIZE + sizeof(A2STATE_EXTENSION))
+
+static void statePath(char path[STATE_PATH_SIZE]) {
+  snprintf(path, STATE_PATH_SIZE, A2STATE_FOLDER "/%s" A2STATE_EXTENSION,
+           gameName);
+}
+
+static void saveState(void) {
+  if (gameName[0] == '\0') {
+    showStatus("BOOT A DISK WITH F10 TO SAVE IT");
+    return;
+  }
+  char path[STATE_PATH_SIZE];
+  statePath(path);
+  const char *error = a2state_save(path);
+  showStatus(error ? error : "STATE SAVED (F8 LOADS IT)");
+}
+
+static void loadState(void) {
+  if (gameName[0] == '\0') {
+    showStatus("BOOT THE GAME WITH F10 FIRST");
+    return;
+  }
+  char path[STATE_PATH_SIZE];
+  statePath(path);
+  const char *error = a2state_load(path);
+  showStatus(error ? error : "STATE LOADED");
+}
+
 static void openMenu(void) {
+  hideStatus();
   a2host_setPaused(true);
   a2input_setMenuMode(true);
   menuOpen = true;
@@ -187,12 +238,25 @@ static void insertSelected(bool boot) {
     snprintf(message, sizeof(message), "%.40s", error);
     return;
   }
+  // Without RETURN it is the next disk of the game, unless there is none.
+  if (boot || gameName[0] == '\0') {
+    snprintf(gameName, sizeof(gameName), "%s", names[selected]);
+  }
   if (boot) a2host_powerCycle();
   closeMenu();
 }
 
 static void handleKey(uint8_t scancode) {
   if (!menuOpen) {
+    if ((scancode == A2INPUT_SCAN_F7 || scancode == A2INPUT_SCAN_F8) &&
+        a2roms_charRom() != NULL) {
+      if (scancode == A2INPUT_SCAN_F7) {
+        saveState();
+      } else {
+        loadState();
+      }
+      return;
+    }
     if (scancode != A2INPUT_SCAN_F10) return;
     if (a2roms_charRom() == NULL) {
       a2input_requestQuit();  // no character set to draw a menu with
@@ -249,6 +313,7 @@ static void handleKey(uint8_t scancode) {
 void a2menu_poll(void) {
   uint8_t scancode;
   while (a2input_nextMenuKey(&scancode)) handleKey(scancode);
+  if (statusShown && time_reached(statusUntil)) hideStatus();
 }
 
 bool a2menu_isOpen(void) { return menuOpen; }

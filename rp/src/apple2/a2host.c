@@ -33,6 +33,9 @@ static volatile uint32_t typeTail = 0;
 static volatile bool resetRequested = false;
 static volatile bool powerCycleRequested = false;
 static volatile bool paused = false;
+// Core 1: true while it stands still for paused. It clears this before it
+// reads paused, so a true here means paused was seen after the last frame.
+static volatile bool pausedNow = false;
 
 static const uint8_t *systemRom;
 
@@ -89,7 +92,9 @@ static void core1Main(void) {
       a2machine_reset();
       resetRequested = false;
     }
+    pausedNow = false;
     if (paused) {
+      pausedNow = true;
       // The Apple stands still (the viewer holds the last sample, which is
       // silence); the measurement starts afresh after.
       nextFrameUs = windowStartUs = time_us_32();
@@ -144,6 +149,18 @@ void a2host_reset(void) { resetRequested = true; }
 void a2host_powerCycle(void) { powerCycleRequested = true; }
 
 void a2host_setPaused(bool on) { paused = on; }
+
+bool a2host_pause(void) {
+  paused = true;
+  absolute_time_t until = make_timeout_time_ms(100);
+  while (!pausedNow) {
+    if (absolute_time_diff_us(get_absolute_time(), until) <= 0) {
+      paused = false;
+      return false;
+    }
+  }
+  return true;
+}
 
 uint32_t a2host_frames(void) { return frameCount; }
 

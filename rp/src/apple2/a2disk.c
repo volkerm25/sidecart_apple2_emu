@@ -158,6 +158,25 @@ void a2disk_setTrack(int track, const uint8_t *nibbles) {
 
 bool a2disk_motorOn(void) { return motor; }
 
+bool a2disk_state(A2StateIo io) {
+  bool isPlugged = plugged;
+  bool motorOn = motor;
+  bool ok = io(&phases, sizeof(phases)) && io(&halfTrack, sizeof(halfTrack)) &&
+            io(&q6, sizeof(q6)) && io(&q7, sizeof(q7)) &&
+            io(&drive2, sizeof(drive2)) &&
+            io(&lastNibble, sizeof(lastNibble)) && io(&latch, sizeof(latch)) &&
+            io(&motorOn, sizeof(motorOn)) && io(&isPlugged, sizeof(isPlugged));
+  plugged = isPlugged;
+  motor = motorOn;
+  return ok;
+}
+
+void a2disk_stateLoaded(void) {
+  if (halfTrack < 0 || halfTrack >= HALF_TRACKS) halfTrack = 0;
+  loadedTrack = -1;
+  publishWantedTrack();
+}
+
 // 6-bit values to disk bytes.
 static const uint8_t writeTable[64] = {
     0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6, 0xA7, 0xAB, 0xAC,

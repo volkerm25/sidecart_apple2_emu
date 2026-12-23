@@ -18,6 +18,9 @@
  * char.rom the 2 KB video ROM, p5.rom the Disk II's 256-byte boot ROM, disk
  * a 140 KB .dsk/.do (DOS order) or .po (ProDOS order), or a .nib. Apple's
  * ROMs are not part of this repository.
+ *
+ * A2TEST_STATE=n: after the run, save the state, run n frames, load the
+ * state, run the n frames again and compare RAM, registers and picture.
  */
 
 #include <stdio.h>
@@ -150,6 +153,60 @@ static double run(int frames, const char *text) {
     noteSound();
   }
   return (double)(clock() - t0) * 1e6 / CLOCKS_PER_SEC / frames;
+}
+
+// Saved states in memory, as a2state.c writes them to a file.
+static uint8_t stateBuffer[0x14000];
+static unsigned stateAt;
+
+static bool stateToBuffer(void *data, unsigned size) {
+  if (stateAt + size > sizeof(stateBuffer)) return false;
+  memcpy(stateBuffer + stateAt, data, size);
+  stateAt += size;
+  return true;
+}
+
+static bool stateFromBuffer(void *data, unsigned size) {
+  if (stateAt + size > sizeof(stateBuffer)) return false;
+  memcpy(data, stateBuffer + stateAt, size);
+  stateAt += size;
+  return true;
+}
+
+typedef struct {
+  uint8_t ram[0xC000];
+  A2MachineRegs regs;
+  uint8_t video;
+  uint8_t screen[A2WINDOW_SCREEN_SIZE];
+} Snapshot;
+
+static void snapshot(Snapshot *s) {
+  memcpy(s->ram, a2machine_ram(), sizeof(s->ram));
+  a2machine_getRegs(&s->regs);
+  s->video = a2machine_videoMode();
+  (void)a2screen_update(0);
+  memcpy(s->screen, a2test_window + A2WINDOW_SCREEN_OFFSET,
+         sizeof(s->screen));
+}
+
+// Save, run frames, load, run them again: the Apple must end where it did.
+static bool stateRoundTrip(int frames) {
+  stateAt = 0;
+  if (!a2machine_saveState(stateToBuffer) ||
+      stateAt != a2machine_stateSize()) {
+    return false;
+  }
+  unsigned size = stateAt;
+  static Snapshot first, second;
+  run(frames, NULL);
+  snapshot(&first);
+  stateAt = 0;
+  if (!a2machine_loadState(stateFromBuffer) || stateAt != size) return false;
+  run(frames, NULL);
+  snapshot(&second);
+  printf("state: %u bytes, after %d frames %s\n", size, frames,
+         memcmp(&first, &second, sizeof(first)) == 0 ? "the same" : "DIFFERENT");
+  return memcmp(&first, &second, sizeof(first)) == 0;
 }
 
 // Write the window as the ST shows it: palette, then the 192 lines of
@@ -306,6 +363,7 @@ static int selfTestRun(void) {
   failed += check("key taken by $C010", !a2machine_keyPending());
   failed += check("speaker clicks", a2machine_speakerClicks() == 3);
   failed += check("text mode", a2machine_videoMode() == A2MACHINE_VIDEO_TEXT);
+  failed += check("state saved and loaded", stateRoundTrip(30));
   failed += diskTestRun();
   return failed == 0 ? 0 : 1;
 }
@@ -382,6 +440,8 @@ int main(int argc, char **argv) {
          r.pc, r.a, r.x, r.y, r.s, r.p, a2machine_videoMode(),
          (unsigned)a2machine_speakerClicks());
   printScreen();
+  const char *stateFrames = getenv("A2TEST_STATE");
+  if (stateFrames != NULL && !stateRoundTrip(atoi(stateFrames))) return 1;
   if (toneFrames > 0) {
     printf("sound: %d frames with a tone, %ld changes a frame (%ld Hz)\n",
            toneFrames, toneChanges / toneFrames,

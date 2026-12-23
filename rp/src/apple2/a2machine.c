@@ -229,6 +229,47 @@ void a2machine_frame(void) {
   frameCycle += A2MACHINE_CYCLES_PER_FRAME;
 }
 
+// One list of fields for both directions. The game port is not in it: it
+// is the ST's joystick as it is now.
+static bool transferState(A2StateIo io) {
+  return io(&cpu, sizeof(cpu)) && io(ram, sizeof(ram)) &&
+         io(lcRam, sizeof(lcRam)) && io(&lcReadRam, sizeof(lcReadRam)) &&
+         io(&lcWriteEnabled, sizeof(lcWriteEnabled)) &&
+         io(&lcPrewrite, sizeof(lcPrewrite)) && io(&lcBank2, sizeof(lcBank2)) &&
+         io(&keyLatch, sizeof(keyLatch)) && io(&video, sizeof(video)) &&
+         io(&speakerHigh, sizeof(speakerHigh)) &&
+         io(&frameCycle, sizeof(frameCycle)) &&
+         io(&paddleTrigger, sizeof(paddleTrigger)) && a2disk_state(io);
+}
+
+bool a2machine_saveState(A2StateIo io) { return transferState(io); }
+
+bool a2machine_loadState(A2StateIo io) {
+  // The 6502's callbacks (only a 6510 has any) are this build's, not the
+  // file's.
+  mos6502cpu_t kept = cpu;
+  bool ok = transferState(io);
+  cpu.in_cb = kept.in_cb;
+  cpu.out_cb = kept.out_cb;
+  cpu.user_data = kept.user_data;
+  mapLanguageCard();
+  a2disk_stateLoaded();
+  return ok;
+}
+
+static unsigned countedBytes;
+static bool countState(void *data, unsigned size) {
+  (void)data;
+  countedBytes += size;
+  return true;
+}
+
+unsigned a2machine_stateSize(void) {
+  countedBytes = 0;
+  (void)transferState(countState);
+  return countedBytes;
+}
+
 bool a2machine_keyPending(void) { return (keyLatch & 0x80) != 0; }
 
 void a2machine_key(uint8_t ascii) { keyLatch = (uint8_t)(ascii | 0x80); }

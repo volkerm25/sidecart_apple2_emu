@@ -74,6 +74,15 @@ void a2disk_setTrack(int track, const uint8_t *nibbles);
 // The motor of drive 1 is on, for a status line.
 bool a2disk_motorOn(void);
 
+// Saved states: io reads or writes size bytes at data, false on failure.
+typedef bool (*A2StateIo)(void *data, unsigned size);
+
+// Core 1 stopped between frames: write the controller and the head
+// (a2disk_state with a writer), or read them back (with a reader), then
+// call a2disk_stateLoaded. The disk itself is a2drive's: put it in first.
+bool a2disk_state(A2StateIo io);
+void a2disk_stateLoaded(void);
+
 // Lay out physical sector `sector` (0-15) of `track` in the track's
 // nibbles `out` (A2DISK_TRACK_NIBBLES): the sync gap before it, its
 // address field (volume 254) and its data field, 6-and-2 encoded from the

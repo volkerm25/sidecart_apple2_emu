@@ -55,6 +55,9 @@ static const uint8_t *charRom;
 static uint32_t lineHash[A2WINDOW_LINES];
 static bool convertAll;
 static bool textShown;  // a2screen_showText's text is over the picture
+// a2screen_setMessage's row over the picture's first eight lines.
+static bool messageOn;
+static uint8_t messageCodes[40];
 static uint16_t renderingFrame;
 
 // One line as ST colour indexes; the 20 pixels at each side stay black.
@@ -202,6 +205,11 @@ int a2screen_update(uint32_t appleFrame) {
                                      : textAddress(y >> 3, page2)),
            sizeof(src));
     uint32_t seed = (uint32_t)kind;
+    if (messageOn && y < 8) {
+      memcpy(src, messageCodes, sizeof(src));
+      kind = KIND_TEXT;
+      seed = KIND_TEXT | 0x20;
+    }
     if (kind == KIND_TEXT && flashOn && hasFlashing(src)) seed |= 0x10;
     uint32_t hash = hashLine(src, seed);
     if (!convertAll && hash == lineHash[y]) continue;
@@ -229,20 +237,30 @@ int a2screen_update(uint32_t appleFrame) {
   return converted;
 }
 
+// ASCII to the codes of the Apple's text page, 40 of them.
+static void textCodes(const char *text, bool inverse, uint8_t codes[40]) {
+  size_t len = strlen(text);
+  for (size_t col = 0; col < 40; col++) {
+    uint8_t ch = col < len ? (uint8_t)text[col] : ' ';
+    if (ch >= 0x60) ch = (uint8_t)(ch - 0x20);  // no lower case on a ][+
+    if (ch < 0x20 || ch >= 0x60) ch = '?';
+    // Normal characters are $A0-$DF, inverse ones $00-$3F.
+    codes[col] = inverse ? (uint8_t)(ch & 0x3F) : (uint8_t)(ch | 0x80);
+  }
+}
+
+void a2screen_setMessage(const char *text) {
+  messageOn = text != NULL;
+  if (messageOn) textCodes(text, true, messageCodes);
+}
+
 void a2screen_showText(const char *const rows[], int count, int invertRow) {
   volatile uint16_t *stamps = A2WINDOW_WORDS(A2WINDOW_STAMPS_OFFSET);
   for (int y = 0; y < A2WINDOW_LINES; y++) {
     int row = y >> 3;
     const char *text = (row < count && rows[row] != NULL) ? rows[row] : "";
-    size_t len = strlen(text);
     uint8_t codes[40];
-    for (size_t col = 0; col < 40; col++) {
-      uint8_t ch = col < len ? (uint8_t)text[col] : ' ';
-      if (ch >= 0x60) ch = (uint8_t)(ch - 0x20);  // no lower case on a ][+
-      if (ch < 0x20 || ch >= 0x60) ch = '?';
-      // Normal characters are $A0-$DF, inverse ones $00-$3F.
-      codes[col] = row == invertRow ? (uint8_t)(ch & 0x3F) : (uint8_t)(ch | 0x80);
-    }
+    textCodes(text, row == invertRow, codes);
     renderText(codes, y & 7, false);
     packLine(A2WINDOW_WORDS(A2WINDOW_SCREEN_OFFSET + y * A2WINDOW_LINE_BYTES));
     stamps[y] = renderingFrame;
