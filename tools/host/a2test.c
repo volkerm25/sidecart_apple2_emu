@@ -16,8 +16,8 @@
  *
  * <rom> is the 12 KB image of $D000-$FFFF, or 16 KB of $C000-$FFFF;
  * char.rom the 2 KB video ROM, p5.rom the Disk II's 256-byte boot ROM, disk
- * a 140 KB .dsk/.do (DOS order) or .po (ProDOS order). Apple's ROMs are not
- * part of this repository.
+ * a 140 KB .dsk/.do (DOS order) or .po (ProDOS order), or a .nib. Apple's
+ * ROMs are not part of this repository.
  */
 
 #include <stdio.h>
@@ -28,13 +28,15 @@
 #include "a2disk.h"
 #include "a2machine.h"
 #include "a2screen.h"
+#include "a2sound.h"
 #include "a2window.h"
 
 static uint8_t rom[A2MACHINE_ROM_SIZE];
 static uint8_t charRom[0x800];
 static uint8_t p5Rom[A2DISK_SLOT_ROM_BYTES];
-static uint8_t image[A2DISK_IMAGE_BYTES];
+static uint8_t image[A2DISK_TRACKS * A2DISK_TRACK_NIBBLES];  // .nib's size
 static bool imageProdos;
+static bool imageNib;
 static uint8_t trackNibbles[A2DISK_TRACK_NIBBLES];
 
 // What a2drive.c does on the device: the track the head is on, from the
@@ -43,6 +45,10 @@ static void serveTrack(void) {
   int track = a2disk_wantedTrack();
   if (track < 0 || track == a2disk_loadedTrack()) return;
   a2disk_setTrack(-1, NULL);
+  if (imageNib) {
+    a2disk_setTrack(track, image + track * A2DISK_TRACK_NIBBLES);
+    return;
+  }
   for (int p = 0; p < A2DISK_SECTORS; p++) {
     int s = a2disk_imageSector(p, imageProdos);
     a2disk_nibblizeSector(trackNibbles, track, p,
@@ -103,6 +109,32 @@ static void printScreen(void) {
   }
 }
 
+// Frames whose samples (a2sound) change, and the changes in them: a tone
+// of f Hz makes 2 f / 60 changes a frame.
+static int toneFrames;
+static long toneChanges;
+
+static void noteSound(void) {
+  a2sound_frame();
+  const volatile uint16_t *words = A2WINDOW_WORDS(
+      A2WINDOW_SAMPLES_OFFSET +
+      ((A2WINDOW_WORDS(A2WINDOW_SAMPLE_COUNT_OFFSET)[0] - 1) %
+       A2WINDOW_SAMPLE_BLOCKS) * A2WINDOW_SAMPLE_BLOCK);
+  // In the order the ST reads them: each word's high byte first.
+  uint8_t block[A2WINDOW_SAMPLE_BLOCK];
+  for (int i = 0; i < A2WINDOW_SAMPLE_BLOCK; i += 2) {
+    block[i] = (uint8_t)(words[i / 2] >> 8);
+    block[i + 1] = (uint8_t)words[i / 2];
+  }
+  int changes = 0;
+  for (int i = 1; i < A2WINDOW_SAMPLE_BLOCK; i++) {
+    if (block[i] != block[i - 1]) changes++;
+  }
+  if (changes == 0) return;
+  toneFrames++;
+  toneChanges += changes;
+}
+
 // Run frames frames, typing text a key at a time as the program takes them.
 static double run(int frames, const char *text) {
   clock_t t0 = clock();
@@ -115,6 +147,7 @@ static double run(int frames, const char *text) {
     }
     serveTrack();
     a2machine_frame();
+    noteSound();
   }
   return (double)(clock() - t0) * 1e6 / CLOCKS_PER_SEC / frames;
 }
@@ -314,14 +347,16 @@ int main(int argc, char **argv) {
       return 1;
     }
     fclose(c);
+    const char *dot = strrchr(argv[7], '.');
+    imageProdos = dot != NULL && strcmp(dot, ".po") == 0;
+    imageNib = dot != NULL && strcmp(dot, ".nib") == 0;
+    size_t want = imageNib ? sizeof(image) : A2DISK_IMAGE_BYTES;
     c = fopen(argv[7], "rb");
-    if (c == NULL || fread(image, 1, sizeof(image), c) != sizeof(image)) {
-      fprintf(stderr, "%s: want %d bytes\n", argv[7], A2DISK_IMAGE_BYTES);
+    if (c == NULL || fread(image, 1, want, c) != want) {
+      fprintf(stderr, "%s: want %zu bytes\n", argv[7], want);
       return 1;
     }
     fclose(c);
-    const char *dot = strrchr(argv[7], '.');
-    imageProdos = dot != NULL && strcmp(dot, ".po") == 0;
     p5 = p5Rom;
   }
   a2machine_init(rom);
@@ -347,6 +382,11 @@ int main(int argc, char **argv) {
          r.pc, r.a, r.x, r.y, r.s, r.p, a2machine_videoMode(),
          (unsigned)a2machine_speakerClicks());
   printScreen();
+  if (toneFrames > 0) {
+    printf("sound: %d frames with a tone, %ld changes a frame (%ld Hz)\n",
+           toneFrames, toneChanges / toneFrames,
+           toneChanges / toneFrames * 30);
+  }
   if (argc > 4 && strcmp(argv[4], "-") != 0) {
     clock_t t0 = clock();
     int lines = a2screen_update(60 + (uint32_t)frames);

@@ -10,6 +10,9 @@
  *   STAMPS     384 B  per line: number of the frame that last changed it
  *   BOOT_ID      2 B  a number the RP picks at each boot, never 0
  *   QUIT         2 B  requests to leave the viewer (counts up)
+ *   SAMPLE_COUNT 2 B  sample blocks written so far (counts up, wraps)
+ *   SAMPLES    512 B  a ring of 4 blocks of 128 YM2149 volumes, block n at
+ *                     (n mod 4) * 128 (see a2sound.h)
  *
  * The ST never writes back. See a2screen.h for the screen protocol. The
  * viewer notes BOOT_ID and QUIT at its start: when BOOT_ID changes (the RP
@@ -43,7 +46,12 @@ extern uint8_t a2test_window[];
 #define A2WINDOW_STAMPS_OFFSET (A2WINDOW_PALETTE_OFFSET + 32)
 #define A2WINDOW_BOOT_ID_OFFSET (A2WINDOW_STAMPS_OFFSET + 2 * A2WINDOW_LINES)
 #define A2WINDOW_QUIT_OFFSET (A2WINDOW_BOOT_ID_OFFSET + 2)
-#define A2WINDOW_END_OFFSET (A2WINDOW_QUIT_OFFSET + 2)
+#define A2WINDOW_SAMPLE_COUNT_OFFSET (A2WINDOW_QUIT_OFFSET + 2)
+#define A2WINDOW_SAMPLES_OFFSET (A2WINDOW_SAMPLE_COUNT_OFFSET + 2)
+#define A2WINDOW_SAMPLE_BLOCKS 4
+#define A2WINDOW_SAMPLE_BLOCK 128
+#define A2WINDOW_END_OFFSET \
+  (A2WINDOW_SAMPLES_OFFSET + A2WINDOW_SAMPLE_BLOCKS * A2WINDOW_SAMPLE_BLOCK)
 
 // The ROM4 engine serves each 16-bit halfword of ROM_IN_RAM as one m68k
 // word, so a native uint16_t store is the word the ST reads.

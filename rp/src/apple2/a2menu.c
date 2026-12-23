@@ -20,6 +20,7 @@
 #include "a2drive.h"
 #include "a2host.h"
 #include "a2input.h"
+#include "a2machine.h"
 #include "a2roms.h"
 #include "a2screen.h"
 #include "ff.h"
@@ -112,10 +113,24 @@ static void render(void) {
   const char *disk = a2drive_name();
   snprintf(text[0], COLS + 1, "APPLE ][+ - DISKS IN " A2DRIVE_FOLDER);
   snprintf(text[1], COLS + 1, "DRIVE 1: %.31s", disk[0] ? disk : "EMPTY");
+  // How the emulation ran before the menu paused it: frames per second,
+  // core 1's load and its longest frame, and where the drive's head is.
+  A2HostStats st;
+  a2host_getStats(&st);
+  uint32_t fps10 =
+      st.lastWindowUs
+          ? (uint32_t)(A2HOST_WINDOW_FRAMES * 10000000ULL / st.lastWindowUs)
+          : 0;
+  uint32_t busy = st.busyWindowUs / A2HOST_WINDOW_FRAMES;
+  snprintf(text[2], COLS + 1, "%lu.%lu FPS LOAD %lu%% WORST %lu%% T%d %s",
+           (unsigned long)(fps10 / 10), (unsigned long)(fps10 % 10),
+           (unsigned long)(busy * 100 / A2MACHINE_FRAME_US),
+           (unsigned long)(st.worstFrameUs * 100 / A2MACHINE_FRAME_US),
+           a2disk_wantedTrack(), a2disk_motorOn() ? "ON" : "OFF");
   if (!a2disk_available()) {
     snprintf(text[LIST_FIRST_ROW], COLS + 1, " NO DISK II: DISK2.ROM MISSING");
   } else if (fileCount == 0) {
-    snprintf(text[LIST_FIRST_ROW], COLS + 1, " NO 140 KB .DSK, .DO OR .PO FILES");
+    snprintf(text[LIST_FIRST_ROW], COLS + 1, " NO .DSK, .DO, .PO OR .NIB FILES");
   }
   for (int i = 0; i < LIST_ROWS && pageStart + i < fileCount; i++) {
     snprintf(text[LIST_FIRST_ROW + i], COLS + 1, " %.38s",

@@ -4,8 +4,10 @@
  * image in drive 1 and the track under its head, brought in by core 0.
  * License: GPL v3
  *
- * Images are 140 KB (35 tracks of 16 sectors) in A2DRIVE_FOLDER: .dsk and
- * .do in DOS 3.3 sector order, .po in ProDOS order. They are read only.
+ * Images in A2DRIVE_FOLDER: 140 KB (35 tracks of 16 sectors) as .dsk and
+ * .do in DOS 3.3 sector order or .po in ProDOS order, and .nib, the 35
+ * tracks as the drive reads them, 6656 nibbles each (so also disks in
+ * other formats, copy protected ones among them). They are read only.
  */
 
 #ifndef A2DRIVE_H
@@ -14,9 +16,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "a2disk.h"
 #include "a2roms.h"
 
 #define A2DRIVE_FOLDER A2_FOLDER
+#define A2DRIVE_NIB_BYTES (A2DISK_TRACKS * A2DISK_TRACK_NIBBLES)
 
 #ifdef __cplusplus
 extern "C" {

@@ -11,6 +11,7 @@
 #include "a2disk.h"
 #include "a2roms.h"
 #include "a2screen.h"
+#include "a2sound.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 
@@ -63,8 +64,9 @@ static void endFrame(uint32_t frameStartUs, uint32_t *nextFrameUs,
     busyWindowUs = *busyUs;
     *busyUs = 0;
   }
-  *nextFrameUs += A2MACHINE_FRAME_US;
-  if ((int32_t)(*nextFrameUs - now) < -(int32_t)A2MACHINE_FRAME_US) {
+  // The viewer's sample rate sets the pace (a2sound.h).
+  *nextFrameUs += A2SOUND_FRAME_US;
+  if ((int32_t)(*nextFrameUs - now) < -(int32_t)A2SOUND_FRAME_US) {
     *nextFrameUs = now;
   }
   while ((int32_t)(*nextFrameUs - time_us_32()) > 0) {
@@ -88,7 +90,8 @@ static void core1Main(void) {
       resetRequested = false;
     }
     if (paused) {
-      // The Apple stands still; the measurement starts afresh after.
+      // The Apple stands still (the viewer holds the last sample, which is
+      // silence); the measurement starts afresh after.
       nextFrameUs = windowStartUs = time_us_32();
       busyUs = 0;
       continue;
@@ -96,6 +99,7 @@ static void core1Main(void) {
     typeNextKey();
     uint32_t frameStartUs = time_us_32();
     a2machine_frame();
+    a2sound_frame();
     endFrame(frameStartUs, &nextFrameUs, &windowStartUs, &busyUs);
   }
 }
@@ -106,6 +110,7 @@ bool a2host_start(void) {
   systemRom = rom;
   a2machine_init(rom);
   a2disk_init(a2roms_diskRom());
+  a2sound_init();
   a2screen_setCharRom(a2roms_charRom());
   multicore_launch_core1(core1Main);
   return true;

@@ -172,6 +172,26 @@ P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei stat
   letzte Diskette merken.
 - Cartridge-Code 3.916 Byte; nach dem Heap ~5,3 KB statisches RAM frei.
 
+## 2e. Phase 4: .nib und Ton (erledigt 2026-12-23, auf dem Gerät getestet)
+
+- **`.nib`** (35 × 6.656 Byte): die Spur wird roh in den Spurpuffer gelesen, ohne
+  Kodierung. Getestet mit The Guild of Thieves.
+- **Ton als Samples:** core 1 teilt jeden Frame (17.030 Takte) in 128 Abschnitte zu
+  133 Takten und zählt, wie lange der Lautsprecher ($C030) darin an war. `a2sound.c`
+  macht daraus YM-Lautstärken (Tabelle in Sechzehnteln, logarithmisch) und schreibt
+  sie in einen Ring aus 4 Blöcken im Fenster, mit einem Blockzähler. Der RP taktet
+  die Frames auf 16.667 µs (60 Hz), damit die Rate zum ST passt.
+- **ST:** MFP Timer A mit 7.680 Hz (2,4576 MHz / 4 / 80) schreibt Sample für Sample
+  in die Lautstärke von Kanal A (Töne und Rauschen aus), zwei Blöcke hinter dem RP.
+  Fehlt ein Block (Menü, Drift), hält er den letzten Wert und startet erst mit zwei
+  Blöcken Vorlauf wieder; liegt er weiter als der Ring zurück, springt er vor. Beim
+  Verlassen bekommt TOS seinen Timer-A-Vektor zurück.
+- Die erste Version (Tonhöhe je Frame geschätzt, YM-Ton im VBL) war hörbar, aber
+  „sehr rudimentär“; die Samples klingen deutlich besser, 59,9 fps bleiben.
+- **F10-Menü** zeigt in Zeile 3 fps, Last, schlechteste Last, Spur und Motor: man muss
+  dafür nicht mehr zurück ins Setup-Menü.
+- Cartridge-Code 4.234 Byte.
+
 ## 3. Abbildung auf den ST
 
 - **Bild:** Apple II 280 × 192 (Text 40 × 24 mit 7 × 8 Zeichen, Lo-Res 40 × 48, Hi-Res

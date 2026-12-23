@@ -36,6 +36,14 @@
 ; RP makes of them) with a new sequence number, so that the RP types the
 ; keys of a retried command only once.
 ;
+; Sound: the RP puts the Apple's speaker into the cartridge window as
+; samples, YM2149 volumes, 128 per frame in a ring of four blocks
+; (rp/src/apple2/a2sound.h). MFP Timer A interrupts at 7680 Hz (2.4576 MHz
+; / 4 / 80), and its handler writes the next sample into channel A's volume
+; with tone and noise off. It plays two blocks behind the RP; when no new
+; block has come (the Apple paused, or the clocks drifted) it holds the last
+; volume, which is silent, and starts again once two blocks are there.
+
 ; SELECT restarts the RP, which takes the cartridge away for a moment and
 ; then holds the setup menu. So the viewer copies itself into its RAM block
 ; at the start and runs there, and notes the boot number the RP puts into
@@ -58,6 +66,12 @@ VIDEO_STAMPS_ADDR	equ VIDEO_PALETTE_ADDR+32
 BOOT_ID_ADDR		equ VIDEO_STAMPS_ADDR+VIDEO_LINES*2
 ; Word: the requests to leave the viewer (Q in the disk menu).
 QUIT_ADDR		equ BOOT_ID_ADDR+2
+; Word: the sample blocks the RP has written; then the ring of blocks.
+SAMPLE_COUNT_ADDR	equ QUIT_ADDR+2
+SAMPLES_ADDR		equ SAMPLE_COUNT_ADDR+2
+SAMPLE_BLOCKS		equ 4
+SAMPLE_BLOCK		equ 128
+BLOCKS_BEHIND		equ 2			; the player's distance to the RP
 CA_MAGIC_VALUE		equ $abcdef42		; the cartridge header's first long
 BACK_VBLS		equ 10			; cartridge seen back this long: reset
 
@@ -83,7 +97,8 @@ ST_JOY_SENT		equ ST_SEQ+2			; word: the joystick last sent
 ST_KEYS			equ ST_JOY_SENT+2		; MAX_KEYS words
 ST_CACHE		equ ST_KEYS+2*MAX_KEYS			; byte: the Mega STE's cache setting
 ST_QUIT			equ ST_CACHE+2			; word: QUIT_ADDR at the start
-ST_SCREEN_SPAN		equ ST_QUIT+2
+ST_OLD_TIMER_A		equ ST_QUIT+2			; long: TOS's Timer A vector
+ST_SCREEN_SPAN		equ ST_OLD_TIMER_A+4
 ST_CODE			equ ST_SCREEN_SPAN+2*ST_SCREEN_BYTES+512
 RAM_BUFFER_SIZE		equ ST_CODE+(userfw_end-userfw)
 
@@ -104,6 +119,16 @@ VIDEO_BASE_HI		equ $ffff8201
 VIDEO_BASE_MID		equ $ffff8203
 SYNC_MODE		equ $ffff820a		; bit 1: 0 = 60 Hz, 1 = 50 Hz
 PALETTE_REGS		equ $ffff8240
+YM_SELECT		equ $ffff8800		; register select / read; data at +2
+TIMER_A_VECTOR		equ $134
+TIMER_A_IRQ		equ 13			; its MFP interrupt number
+TIMER_A_CONTROL		equ 1			; prescaler 4
+TIMER_A_DATA		equ 80			; 2457600 / 4 / 80 = 7680 Hz
+MFP_TACR		equ $fffffa19
+MFP_ISRA		equ $fffffa0f
+XB_Jdisint		equ 26
+XB_Jenabint		equ 27
+XB_Xbtimer		equ 31
 
 	section text
 
@@ -223,6 +248,40 @@ userfw:
 	bsr	wait_vbl
 	bclr	#1, SYNC_MODE.w
 
+	; The sample player (see the top): the YM2149's mixer all off, so
+	; that channel A's volume alone makes the sound, then Timer A.
+	lea	YM_SELECT.w, a1
+	move.w	sr, d2
+	or.w	#$0700, sr
+	move.b	#7, (a1)
+	move.b	(a1), d1
+	or.b	#$3f, d1		; tones and noise off, port bits kept
+	move.b	d1, 2(a1)
+	moveq	#8, d0
+.volumes:
+	move.b	d0, (a1)
+	move.b	#0, 2(a1)
+	addq.b	#1, d0
+	cmp.b	#11, d0
+	bne.s	.volumes
+	move.w	d2, sr
+	lea	snd_vars(pc), a0
+	move.w	SAMPLE_COUNT_ADDR, SV_BLOCK(a0)
+	clr.w	SV_LEFT(a0)
+	st	SV_HOLD(a0)
+	move.l	TIMER_A_VECTOR.w, ST_OLD_TIMER_A(a4)
+	pea	timer_a(pc)
+	move.w	#TIMER_A_DATA, -(sp)
+	move.w	#TIMER_A_CONTROL, -(sp)
+	clr.w	-(sp)			; Timer A
+	move.w	#XB_Xbtimer, -(sp)
+	trap	#14
+	lea	12(sp), sp
+	move.w	#TIMER_A_IRQ, -(sp)
+	move.w	#XB_Jenabint, -(sp)
+	trap	#14
+	addq.l	#4, sp
+
 .frame:
 	move.w	ST_BACK(a4), d0
 	move.w	VIDEO_FRAME_ADDR, ST_PENDING(a4)
@@ -337,8 +396,9 @@ userfw:
 	bra	.frame
 
 .leave:
-	; Back to the desktop: TOS's keyboard vectors and key click, rate,
-	; screen and palette, free the block.
+	; Back to the desktop: no more sound, TOS's keyboard vectors and key
+	; click, rate, screen and palette, free the block.
+	bsr	ym_stop
 	move.l	ST_KBDV(a4), a0
 	move.w	sr, -(sp)
 	move.w	#$2700, sr
@@ -370,6 +430,7 @@ userfw:
 ; reset the ST through the reset vector; it boots into the menu at the
 ; desktop's rate. The block is not freed, the reset takes everything.
 rp_restarted:
+	bsr	ym_stop			; the window holds no samples meanwhile
 	moveq	#0, d7			; VBLs the cartridge has been back
 .wait_back:
 	bsr	wait_vbl
@@ -388,6 +449,86 @@ rp_restarted:
 .not_back:
 	moveq	#0, d7
 	bra.s	.wait_back
+
+; Stop the sample player, give TOS its Timer A vector back and silence
+; the YM2149. Destroys d0-d2, a0-a2.
+ym_stop:
+	move.w	#TIMER_A_IRQ, -(sp)
+	move.w	#XB_Jdisint, -(sp)
+	trap	#14
+	addq.l	#4, sp
+	clr.b	MFP_TACR.w		; the timer stopped
+	move.l	ST_OLD_TIMER_A(a4), TIMER_A_VECTOR.w
+	lea	YM_SELECT.w, a1
+	move.w	sr, d2
+	or.w	#$0700, sr
+	move.b	#8, (a1)
+	move.b	#0, 2(a1)		; channel A's volume
+	move.b	#7, (a1)
+	move.b	(a1), d1
+	or.b	#$3f, d1		; tones and noise off, port bits kept
+	move.b	d1, 2(a1)
+	move.w	d2, sr
+	rts
+
+; Timer A: the next sample into channel A's volume (see the top). At a
+; block's end it takes the next block if the RP has written it; after a gap
+; it waits until BLOCKS_BEHIND blocks are there, and when it has fallen
+; further behind than the ring holds it skips ahead. TOS runs the MFP in
+; software end-of-interrupt mode. TOS's own YM2149 accesses happen with
+; interrupts off, so this one cannot come between a select and its write.
+; Runs from the RAM copy, which holds its variables.
+SV_PTR			equ 0				; long: the next sample
+SV_LEFT			equ 4				; word: samples left in the block
+SV_BLOCK		equ 6				; word: the next block to play
+SV_HOLD			equ 8				; byte: not 0 after a gap
+timer_a:
+	movem.l	d0/a0-a1, -(sp)
+	lea	snd_vars(pc), a1
+	tst.w	SV_LEFT(a1)
+	bne.s	.play
+	move.w	SAMPLE_COUNT_ADDR, d0
+	sub.w	SV_BLOCK(a1), d0	; blocks ready
+	ble.s	.gap
+	tst.b	SV_HOLD(a1)
+	beq.s	.ready
+	cmp.w	#BLOCKS_BEHIND, d0
+	blt.s	.done
+	sf	SV_HOLD(a1)
+.ready:
+	cmp.w	#SAMPLE_BLOCKS-1, d0
+	ble.s	.take
+	move.w	SAMPLE_COUNT_ADDR, d0	; overrun: back to BLOCKS_BEHIND
+	subq.w	#BLOCKS_BEHIND, d0
+	move.w	d0, SV_BLOCK(a1)
+.take:
+	move.w	SV_BLOCK(a1), d0
+	addq.w	#1, SV_BLOCK(a1)
+	and.w	#SAMPLE_BLOCKS-1, d0
+	lsl.w	#7, d0			; * SAMPLE_BLOCK
+	lea	SAMPLES_ADDR, a0
+	add.w	d0, a0
+	move.l	a0, SV_PTR(a1)
+	move.w	#SAMPLE_BLOCK, SV_LEFT(a1)
+.play:
+	move.l	SV_PTR(a1), a0
+	move.b	(a0)+, d0
+	move.l	a0, SV_PTR(a1)
+	subq.w	#1, SV_LEFT(a1)
+	move.b	#8, YM_SELECT.w
+	move.b	d0, YM_SELECT+2.w
+	bra.s	.done
+.gap:
+	st	SV_HOLD(a1)
+.done:
+	movem.l	(sp)+, d0/a0-a1
+	move.b	#$df, MFP_ISRA.w	; Timer A's in-service bit off
+	rte
+snd_vars:
+	dc.l	0
+	dc.w	0, 0
+	dc.b	0
+	even
 
 ; TOS's joystick vector, called from its IKBD interrupt with a0 at the
 ; joystick packet: the joystick port is its third byte (bit 0 up, 1 down,

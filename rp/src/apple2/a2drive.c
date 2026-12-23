@@ -17,6 +17,7 @@
 static FIL file;  // small: FF_FS_TINY keeps the sector buffer in the volume
 static bool fileOpen = false;
 static bool prodosOrder = false;
+static bool nibbleImage = false;  // .nib: the tracks as nibbles already
 static char shownName[40];
 static int failedTrack = -1;  // a track that could not be read, not retried
 
@@ -29,6 +30,7 @@ static bool hasExtension(const char *name, const char *extension) {
 }
 
 bool a2drive_isImage(const char *name, uint32_t size) {
+  if (hasExtension(name, ".nib")) return size == A2DRIVE_NIB_BYTES;
   return size == A2DISK_IMAGE_BYTES &&
          (hasExtension(name, ".dsk") || hasExtension(name, ".do") ||
           hasExtension(name, ".po"));
@@ -45,10 +47,11 @@ const char *a2drive_insert(const char *name) {
   if (f_open(&file, path, FA_READ) != FR_OK) return "The image cannot be read.";
   if (!a2drive_isImage(name, (uint32_t)f_size(&file))) {
     f_close(&file);
-    return "Not a 140 KB .dsk, .do or .po image.";
+    return "Not a .dsk, .do, .po or .nib image.";
   }
   fileOpen = true;
   prodosOrder = hasExtension(name, ".po");
+  nibbleImage = hasExtension(name, ".nib");
   snprintf(shownName, sizeof(shownName), "%s", name);
   failedTrack = -1;
   a2disk_insert(true);
@@ -65,7 +68,16 @@ void a2drive_eject(void) {
 const char *a2drive_name(void) { return shownName; }
 
 // The 16 sectors of the track, each into its place in the nibbles.
+// A .nib track: its nibbles as they are.
+static bool loadNibbles(int track) {
+  UINT got = 0;
+  return f_lseek(&file, (FSIZE_t)track * A2DISK_TRACK_NIBBLES) == FR_OK &&
+         f_read(&file, nibbles, A2DISK_TRACK_NIBBLES, &got) == FR_OK &&
+         got == A2DISK_TRACK_NIBBLES;
+}
+
 static bool loadTrack(int track) {
+  if (nibbleImage) return loadNibbles(track);
   static uint8_t sector[A2DISK_SECTOR_BYTES];
   for (int physical = 0; physical < A2DISK_SECTORS; physical++) {
     int inImage = a2disk_imageSector(physical, prodosOrder);

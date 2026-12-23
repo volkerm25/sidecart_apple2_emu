@@ -49,6 +49,27 @@ static bool lcBank2;
 static uint8_t keyLatch;  // bit 7: a key not yet taken
 static uint8_t video;     // A2MACHINE_VIDEO_*
 static uint32_t speakerClicks;
+// The speaker: its level (each click flips it), the frame cycle it last
+// flipped at, and per slot of the frame the cycles it was high.
+static bool speakerHigh;
+static uint32_t speakerEdge;
+static uint16_t speakerSlots[A2MACHINE_SPEAKER_SLOTS];
+
+// Add the high time from frame cycle `from` to `to` to the slots it spans;
+// the last slot takes the frame's few cycles past the others.
+static void speakerAddHigh(uint32_t from, uint32_t to) {
+  while (from < to) {
+    uint32_t slot = from / A2MACHINE_SPEAKER_SLOT_CYCLES;
+    uint32_t end = to;
+    if (slot >= A2MACHINE_SPEAKER_SLOTS - 1) {
+      slot = A2MACHINE_SPEAKER_SLOTS - 1;
+    } else if (end > (slot + 1) * A2MACHINE_SPEAKER_SLOT_CYCLES) {
+      end = (slot + 1) * A2MACHINE_SPEAKER_SLOT_CYCLES;
+    }
+    speakerSlots[slot] = (uint16_t)(speakerSlots[slot] + (end - from));
+    from = end;
+  }
+}
 
 // Cycles since power on at the start of the frame being emulated.
 static uint32_t frameCycle;
@@ -110,6 +131,9 @@ static void io(mos6502cpu_t *c, uint16_t addr, uint32_t cycle) {
       break;
     case 0x30:  // speaker
       speakerClicks++;
+      if (speakerHigh) speakerAddHigh(speakerEdge, cycle - frameCycle);
+      speakerHigh = !speakerHigh;
+      speakerEdge = cycle - frameCycle;
       break;
     case 0x50:  // video; $C058-$C05F are the annunciators
       if (n < 8) {
@@ -185,6 +209,7 @@ void a2machine_init(const uint8_t *romImage) {
   keyLatch = 0;
   video = A2MACHINE_VIDEO_TEXT;
   speakerClicks = 0;
+  speakerHigh = false;
   frameCycle = 0;
   paddleTrigger = 0;
   mos6502cpu_init(&cpu, &(mos6502cpu_desc_t){0});  // starts with a reset
@@ -194,10 +219,13 @@ void a2machine_reset(void) { MOS6502CPU_RESET(&cpu); }
 
 void a2machine_frame(void) {
   mos6502cpu_t *c = &cpu;
+  memset(speakerSlots, 0, sizeof(speakerSlots));
+  speakerEdge = 0;
   for (uint32_t i = 0; i < A2MACHINE_CYCLES_PER_FRAME; i++) {
     mos6502cpu_tick(c);
     bus(c, i);
   }
+  if (speakerHigh) speakerAddHigh(speakerEdge, A2MACHINE_CYCLES_PER_FRAME);
   frameCycle += A2MACHINE_CYCLES_PER_FRAME;
 }
 
@@ -225,6 +253,8 @@ uint8_t a2machine_videoMode(void) { return video; }
 const uint8_t *a2machine_ram(void) { return ram; }
 
 uint32_t a2machine_speakerClicks(void) { return speakerClicks; }
+
+const uint16_t *a2machine_speakerSlots(void) { return speakerSlots; }
 
 void a2machine_getTextRow(int row, char text[41]) {
   uint16_t base = (video & A2MACHINE_VIDEO_PAGE2) ? 0x0800 : 0x0400;

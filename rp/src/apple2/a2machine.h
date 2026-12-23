@@ -71,6 +71,14 @@ const uint8_t *a2machine_ram(void);
 // Speaker clicks ($C030 accesses) since power on.
 uint32_t a2machine_speakerClicks(void);
 
+// The speaker in the last frame emulated, as samples: the frame in
+// A2MACHINE_SPEAKER_SLOTS slots of A2MACHINE_SPEAKER_SLOT_CYCLES (the last
+// one takes the rest), and per slot the cycles the speaker was high. Core
+// 1, between frames.
+#define A2MACHINE_SPEAKER_SLOTS 128
+#define A2MACHINE_SPEAKER_SLOT_CYCLES 133
+const uint16_t *a2machine_speakerSlots(void);
+
 // Row (0-23) of the text page on display as ASCII, inverse and flashing
 // characters as normal ones: 40 characters and a terminating zero.
 void a2machine_getTextRow(int row, char text[41]);
