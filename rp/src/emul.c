@@ -165,12 +165,12 @@ static bool resetDeviceAtBoot = true;
 
 static void showTitle() {
   // The running clock and voltage, so it is obvious which build is on the
-  // device while the clock is being qualified.
+  // device.
   char title[TERM_SCREEN_SIZE_X + 8];
   snprintf(title, sizeof(title),
            "\x1B"
            "E"
-           "Apple II test - %s - %lu MHz %s\n",
+           "Apple ][+ - %s - %lu MHz %s\n",
            RELEASE_VERSION, (unsigned long)(clock_get_hz(clk_sys) / 1000000),
            VOLTAGE_VALUES[RP2040_VOLTAGE]);
   term_printString(title);
@@ -650,6 +650,10 @@ void emul_start() {
             sdcardErr);
   } else {
     DPRINTF("SD card found & initialized\n");
+    // The disks and ROMs live here whatever FOLDER says, so a new card gets
+    // both folders on the first start.
+    sdcard_ensureFolder(A2_FOLDER);
+    sdcard_ensureFolder(A2ROMS_FOLDER);
   }
 
   // Initialize the display again (in case the terminal emulator changed it)

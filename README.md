@@ -1,35 +1,235 @@
-# SidecarTridge Multi-device Microfirmware App template
+# Apple II Emulator for the SidecarTridge Multi-device
 
-This is the template to create a Microfirmware app for the SidecarTridge Multidevice-app for Atari ST computers.
+Play Apple II games on your Atari ST. This microfirmware app turns the
+[SidecarTridge Multi-device](https://docs.sidecartridge.com/sidecartridge-multidevice/)
+into an Apple ][+ with 64 KB and a Disk II drive: the cartridge's RP2040
+runs the Apple, and the Atari ST shows its picture, plays its speaker on
+the YM2149 and lends it keyboard and joystick. Disk images come from the
+cartridge's SD card.
 
-# ⚠️ ATTENTION! READ THIS FIRST
+The project is young (see [CHANGELOG.md](CHANGELOG.md)) and is in the
+store's **Testing** channel. Many games run, but not all; the
+[limits](#what-does-not-work-yet) below say why.
 
-The process for creating a microfirmware app from this template is now documented in the official [SidecarTridge Multi-device documentation](https://docs.sidecartridge.com/sidecartridge-multidevice/programming/). To avoid inconsistencies and outdated information, we've centralized the instructions there. Please refer to the official documentation for the latest guidance.
+## What you need
 
-## Shared 64 KB region layout
+- A SidecarTridge Multi-device with the Booster firmware and an SD card.
+- An Atari ST, STE, Mega ST or Mega STE with a **colour monitor**. The
+  Apple's picture uses the ST's low resolution at 60 Hz, the Apple's own
+  rate. The app uses only what a plain ST has, so no STE features are
+  needed.
+- A joystick in the ST's joystick port (port 1, not the mouse port).
+- The **Apple ROMs**, which are Apple's and not part of this app. Take
+  them from your own machine or from an installation of an Apple II
+  emulator:
+  - `apple2plus.rom`: Applesoft BASIC and the Autostart Monitor, 12 KB
+    (`$D000`-`$FFFF`) or 16 KB (`$C000`-`$FFFF`). Required.
+  - `apple2plus_char.rom` (2 KB): the video ROM with the character set
+    (341-0036). Without it, text stays black and F10 returns to the
+    desktop instead of opening the disk menu.
+  - `disk2.rom` (256 bytes): the Disk II controller's boot ROM P5
+    (341-0027, 16 sectors). Without it, there is no disk drive. A dump
+    read straight from the PROM, with its address and data lines in the
+    chip's order, works too.
 
-The template now ships with a single source-of-truth layout for the 64 KB shared region (m68k `$FA0000`–`$FAFFFF`, mirrored at RP `0x20030000`):
+## Installation
 
-- The cartridge image (m68k header + code) lives in the first **8 KB** (`$FA0000`–`$FA1FFF`). `target/atarist/build.sh` enforces this with a hard size check on `BOOT.BIN`.
-- A small fixed-offset metadata block (`CMD_MAGIC_SENTINEL`, `RANDOM_TOKEN`, `RANDOM_TOKEN_SEED`, 60 × 4-byte indexed shared variables) sits at `$FA2000`.
-- The **APP_FREE** arena (~48 KB at `$FA2300`) is the contiguous space your app should use for its own buffers.
-- The **framebuffer** (8000 B for 320×200 monochrome) sits at the very top of the region (`$FAE0C0`), so an overrun walks off the end of the 64 KB window instead of corrupting the metadata block.
+The app is in the Testing channel of the
+[SidecarTridge Microfirmware Store](https://md-store.sidecartridge.com/?channel=test#atari-st).
+To install it from the Booster:
 
-Both sides derive every offset symbolically from the constants in `rp/src/include/chandler.h` (RP-side) and `target/atarist/src/main.s` (m68k side). Apps must never hard-code an address inside the region — always reference the named offset/symbol so the layout stays the single source of truth.
+1. Open the Booster's web page and go to **Apps**. Switch to the
+   **Testing** channel, find **Apple II Emulator** and click
+   **Download**.
+2. Copy the ROM files to the folder `/apple2/roms` of the SD card. These
+   names work too: `apple2p.rom` or `apple2_plus.rom` for the system ROM,
+   `apple2plus.chr` for the character set, `341-0027.rom`,
+   `disk2_p5.rom`, `disk2.bin` or `341-0027.bin` for the P5 ROM. The app
+   creates `/apple2` and `/apple2/roms` at its first start if they are
+   missing, so you can also launch it once and then copy the ROMs.
+3. Launch **Apple II Emulator** from the Booster.
 
-See `programming.md` for the full table and the budget rules.
+### Installing by hand
 
-## User firmware module
+1. Download the release from
+   [GitHub](https://github.com/volkerm25/sidecart_apple2_emu/releases):
+   `51f75f15-7875-4073-bcd2-e6f0dd78c1c9-<version>.uf2`
+   and `51f75f15-7875-4073-bcd2-e6f0dd78c1c9.json`.
+2. Copy both to the `/apps` folder of the SD card. Name the `.uf2` file
+   without the version: `51f75f15-7875-4073-bcd2-e6f0dd78c1c9.uf2`.
+3. Create the folder `/apple2/roms` and copy the ROM files into it, as in
+   step 2 above.
+4. Put the SD card back, open the Booster (its web page or its menu on the
+   ST) and launch **Apple II Emulator**.
 
-The cartridge image is split via `target/atarist/src/userfw.ld` into two sections:
+At its first start the app copies the ROMs to the cartridge's flash. After
+that the Apple runs even without them on the card.
 
-- `main.s` at offset `0x0000` (`$FA0000`, 2 KB) — boot, dispatch, terminal.
-- `userfw.s` at offset `0x0800` (`$FA0800`, 6 KB) — your app-specific m68k code.
+## The SD card
 
-`main.s` exposes the user firmware as `USERFW equ (ROM4_ADDR + $800)`. When the RP-side terminal command `f` (`[F]irmware`) is selected, the RP writes `CMD_START = 4` to the cartridge sentinel; the m68k's vsync-polled `check_commands` dispatches to `rom_function`, which `jmp`s to `USERFW`. The default `userfw.s` ships with a Cconws demo that prints `Example firmware load...` to the screen — replace the body with your own logic.
+```
+/apps/                         the app (see Installation)
+/apple2/                       disk images
+/apple2/Some Game.dsk
+/apple2/roms/apple2plus.rom    the Apple ROMs
+/apple2/roms/apple2plus_char.rom
+/apple2/roms/disk2.rom
+/apple2/states/                saved games (F7), made by the app
+```
 
-Adding more modules follows the same `gemdrive.ld`-style pattern used by `md-drives-emulator`: place each new `.text` section in `userfw.ld`, mirror the offset with an `equ` in `main.s`, and add the `.o` target to `target/atarist/Makefile`.
+**Disks:** 5.25" images of 140 KB, `.dsk` and `.do` in DOS 3.3's sector
+order and `.po` in ProDOS's, and `.nib` images (232,960 bytes), which
+hold the tracks as the drive reads them and so also carry many copy
+protected disks. They are read only: a program that writes to its disk
+gets the answer of a write-protected disk.
 
-## License
+## Using it
 
-The source code of the project is licensed under the GNU General Public License v3.0. The full license is accessible in the [LICENSE](LICENSE) file. 
+### The setup menu
+
+When the ST boots with the cartridge, it shows the app's setup menu:
+
+| Key | |
+|---|---|
+| **F** | Start the Apple on the ST |
+| **A** | Apple status (speed, the drive, the 6502, the Apple's text screen) |
+| **S** | Settings |
+| **E** | Leave to the GEM desktop |
+| **X** | Back to the Booster |
+
+The line `Apple ROM` says which ROMs were found ("][+") or what is
+missing ("no char ROM", "no P5 ROM"). A short press on the cartridge's
+SELECT button restarts the app, for instance after you have copied files
+to the card.
+
+### Playing
+
+Press **F**: the Apple ][+ starts on the ST with Applesoft's `]` prompt.
+Press **F10** for the disk menu, which lists the disk images in `/apple2`
+by name. Its third line shows how fast the Apple runs and where the
+drive's head is.
+
+| Key | |
+|---|---|
+| Cursor up / down | Choose |
+| Cursor left / right | Page |
+| **Return** | Insert the disk and switch the Apple off and on, so that it boots the disk |
+| **Space** | Insert the disk without that (the next disk of a game) |
+| **E** | Empty the drive |
+| **R** | Press the Apple's RESET key |
+| **Q** | Leave the Apple and return to the desktop |
+| **F10** or **Esc** | Close the menu |
+
+The Apple pauses, and is silent, while the menu is open. The disk
+controller appears in slot 6 with the first disk you insert, so the
+Apple starts at the BASIC prompt instead of waiting for an empty drive,
+as a real one would.
+
+### Saving and loading a game
+
+**F7** saves the state of the running game: the whole Apple, memory,
+processor and drive, as it is at that moment. **F8** puts it back, and
+the game goes on from there, for instance before a difficult part. Each
+game has one saved state, a file in `/apple2/states` named after the
+game's disk image; the next F7 replaces it. It survives switching off.
+
+The game is the disk you booted with **Return** in the disk menu; a disk
+inserted with **Space** counts as its next one. F8 puts back the disk that
+was in the drive when the state was saved. To go on with a game after
+switching on, boot its disk with **Return** and press F8. A line at the
+top of the picture says what happened.
+
+### Keyboard
+
+Keys come through TOS, so the ST's keyboard layout, Shift, Control, Caps
+Lock and key repeat apply. The ][+ has no lower case: letters arrive as
+capitals.
+
+| ST | Apple |
+|---|---|
+| Cursor left, Backspace | ← (Control-H) |
+| Cursor right | → (Control-U) |
+| Cursor up, down | Control-K, Control-J (the //e's arrow codes) |
+| Esc | ESC |
+| Control + letter | Control + letter |
+| F7, F8 | save and load the game's state |
+| F9 | RESET |
+| F10 | the disk menu |
+
+Keys the ][+ keyboard cannot type (Delete, umlauts, and the characters
+after `_` in ASCII, such as `{`, `|` and `~`) are ignored.
+
+### Joystick
+
+The ST's joystick is the Apple's joystick: left and right are paddle 0,
+up and down paddle 1, each at one end or in the middle (0, 128 or 255).
+Fire is button 0; a mouse click also counts as fire.
+
+Some games calibrate the joystick at their start: they ask you to push it
+in a direction and press fire. Hold the direction until after you have
+released the button, as these games read the position only then.
+
+### Sound
+
+The Apple's speaker becomes samples: the RP2040 measures, 128 times per
+frame, how long the speaker was on, and the ST plays these 7,680 values a
+second as the volume of one of the YM2149's channels. Beeps, music and
+most effects sound as they should; very high tones are muffled.
+
+## What does not work yet
+
+- **Apple //e games.** The emulated machine is an Apple ][+: no 80
+  columns, no lower case, no double hi-res, no 128 KB. Games that need a
+  //e or 128 KB do not run.
+- **`.woz` images.** Many disk images on the internet are `.woz` files
+  (bit streams of original disks); the app does not read them yet. Look
+  for a `.dsk`, `.do`, `.po` or `.nib` of the same game.
+- **Writing to disks.** Disks are read only, so games cannot store high
+  scores or saved games on them; F7 and F8 save and load any game instead.
+  There is no second drive.
+- **The joystick** is digital: a game that needs positions between the
+  ends and the middle, as an analogue Apple joystick gives, cannot be
+  steered precisely.
+- **The picture.** Hi-res colours follow the usual rule (a dot next to a
+  lit one is white, a lone dot violet, green, blue or orange by its
+  column), without the finer colour fringes of a real NTSC monitor.
+- No Mockingboard, no other cards in the slots, no cassette.
+
+## When something goes wrong
+
+- **"Apple ROM: …"** in the setup menu says what is missing: check the
+  folder `/apple2/roms` and the file sizes (12 or 16 KB, 2 KB, 256
+  bytes), then press SELECT.
+- **A disk boots to the BASIC prompt or hangs:** check that the setup
+  menu does not say "no P5 ROM". Then go back to the setup menu and press
+  **A**: it shows the drive's track, the 6502's registers and the Apple's
+  text screen; attach that and the image's name to a bug report.
+
+## For developers
+
+The app is built on the
+[SidecarTridge microfirmware template](https://docs.sidecartridge.com/sidecartridge-multidevice/programming/).
+`make release` builds the release (`dist/`), `make deploy` a release build
+with the development UUID for a Booster in development mode.
+`tools/host/build.sh` builds the same emulator for a Linux PC
+(`tools/host/build/a2test`): without arguments it runs a self-test that
+needs no Apple ROMs; with a ROM, typed text, the character ROM, the P5 ROM
+and a disk image it runs the Apple without the hardware and writes the
+picture as the ST would show it.
+[AGENTS.md](AGENTS.md) describes the build host,
+[programming.md](programming.md) the memory shared between the ST and the
+cartridge, and [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md) (German) the
+emulator's design and what was measured on the hardware.
+
+## Credits and licence
+
+The 6502 is `mos6502cpu.h` from
+[Reload](https://github.com/vsladkov/reload-emulator) (vsladkov), which
+derives from Andre Weissflog's [chips](https://github.com/floooh/chips)
+(zlib licence). It is included unchanged as a submodule; the Apple around
+it (memory, Language Card, video, keyboard, game port, speaker, Disk II)
+is the app's own. The firmware framework is SidecarTridge's microfirmware
+template.
+
+The source code is licensed under the GNU General Public License v3.0;
+see [LICENSE](LICENSE). Apple's ROMs are not included.

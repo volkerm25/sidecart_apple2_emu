@@ -1,5 +1,55 @@
 # Changelog
 
+## v0.1.0 (2026-12-23) - release
+
+The first release of the Apple II emulator, in the store's Testing
+channel. The RP2040 runs an Apple ][+ with 64 KB (a 16 KB Language Card)
+and a Disk II drive in slot 6, around the 6502 of Reload; the Atari ST
+shows its picture, plays its speaker on the YM2149 and supplies keyboard
+and joystick. Disk images come from the `/apple2` folder on the SD card,
+the Apple's ROMs from `/apple2/roms`.
+
+### The Apple on the ST
+
+- **Speed.** 60 frames a second, the Apple's own rate, at about half of
+  the RP2040's second core.
+- **Picture.** Text, lo-res and hi-res, mixed modes and both pages, on
+  the ST's low resolution at 60 Hz; only the lines that changed go to the
+  ST. Hi-res colours follow the usual NTSC rule.
+- **Sound.** The speaker becomes samples, 128 per frame, which the ST
+  plays with its MFP's Timer A at 7,680 Hz as the volume of one YM2149
+  channel.
+- **Keyboard.** Keys come through TOS with the ST's layout; letters
+  become capitals, the cursor keys the Apple's arrows, F9 is RESET.
+- **Joystick.** The ST's joystick drives paddles 0 and 1 (0, 128 or 255)
+  and button 0; a mouse click is fire too.
+
+### Disks
+
+- **Drive 1** reads `.dsk` and `.do` (DOS 3.3 order), `.po` (ProDOS
+  order) and `.nib` images, one track at a time; writing fails as on a
+  write-protected disk.
+- **F10 menu** over the Apple's picture: the images sorted by name, with
+  the speed and the drive's track. RETURN inserts the disk and boots it,
+  SPACE inserts it without that, E empties the drive, R presses RESET, Q
+  returns to the desktop.
+- **F7 and F8** save and load the running game, one state per game in
+  `/apple2/states`.
+
+### Setup menu
+
+- `[A]pple II`: speed, the drive, the 6502's registers and the Apple's
+  text screen.
+- The app creates `/apple2` and `/apple2/roms` on the SD card, and copies
+  the ROMs to the cartridge's flash. A P5 ROM dumped straight from the
+  PROM is put in order.
+
+### Diagnosis
+
+- `tools/host/build.sh` builds the emulator for a Linux PC (`a2test`): a
+  self-test without Apple ROMs, or a ROM, typed text and a disk image run
+  without the hardware, with the picture as the ST would show it.
+
 ## v1.3.0 (2026-09-29) - release
 
 A reliability release. The command path between the ST and the RP now

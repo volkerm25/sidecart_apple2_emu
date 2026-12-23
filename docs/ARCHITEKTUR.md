@@ -264,7 +264,12 @@ P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei stat
 3. **Disketten** (.dsk/.do/.po, nur lesen) mit Dateimenü.
 4. **Ton** (Lautsprecher, siehe Abschnitt 3).
 5. **Release v0.1.0** in den Test-Kanal des Stores (Katalog `volkerm25/sidecartridge-apps`,
-   `apps-test.json`, wie der CPC).
+   `apps-test.json`, wie der CPC). Dazu: README für Nutzer, CHANGELOG, Icon, Version im
+   Titel des Setup-Menüs, `/apple2` und `/apple2/roms` werden angelegt, `make release`
+   mit der App-UUID, Release-Workflow mit `apps.json`. Die CI baut nur Release: der
+   Debug-Build passt nicht in den RAM (23.100 Byte zu viel). Erst nach dem ersten
+   Release die URL in `merge_apps.py` unter `TEST_SOURCES` eintragen (eine Quelle, die
+   nicht geladen werden kann, stoppt das Skript).
 
 ## 6. Gelernte Lektionen aus den Nachbarprojekten
 

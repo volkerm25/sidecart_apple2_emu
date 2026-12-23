@@ -17,11 +17,25 @@ PICO_TOOLCHAIN_PATH ?= $(HOME)/opt/arm-gnu-toolchain-14.2.rel1-x86_64-arm-none-e
 DEV_UF2 = dist/$(DEV_UUID)-$(VERSION).uf2
 # Optional system clock / core voltage override, e.g.
 #   make deploy RP_CLOCK_KHZ=225000 RP_VOLTAGE=VREG_VOLTAGE_1_10
-# Phase 0 starts at the other emulators' 250 MHz / 1.15 V; what the Apple
-# needs is still to be measured.
+# The other emulators' 250 MHz / 1.15 V; the Apple runs at about half of
+# core 1 there.
 RP_CLOCK_KHZ ?= 250000
 RP_VOLTAGE ?= VREG_VOLTAGE_1_15
 export RP_CLOCK_KHZ RP_VOLTAGE
+
+## Release build of the app itself: its UUID, the clock and voltage the
+## emulator needs. release-build leaves dist/$(APP_UUID)-$(VERSION).uf2 and
+## dist/$(APP_UUID).json, as the release workflow publishes them (the
+## JSON's download link carries the version). release then names the UF2
+## as it goes into the SD card's /apps folder: dist/$(APP_UUID).uf2.
+APP_UUID = 51f75f15-7875-4073-bcd2-e6f0dd78c1c9
+.PHONY: release release-build
+release: release-build
+	mv dist/$(APP_UUID)-$(VERSION).uf2 dist/$(APP_UUID).uf2
+
+release-build:
+	RP_CLOCK_KHZ=250000 RP_VOLTAGE=VREG_VOLTAGE_1_15 \
+	PICO_TOOLCHAIN_PATH=$(PICO_TOOLCHAIN_PATH) ./build.sh pico_w release $(APP_UUID)
 
 .PHONY: build deploy upload launch
 build:
