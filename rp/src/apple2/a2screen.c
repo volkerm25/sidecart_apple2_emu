@@ -52,6 +52,7 @@ static const uint16_t palette[16] = {
 };
 
 static const uint8_t *charRom;
+static bool charRomIie;  // the //e's: bit 0 the left dot, 0 bits lit
 static uint32_t lineHash[A2WINDOW_LINES];
 static bool convertAll;
 static bool textShown;  // a2screen_showText's text is over the picture
@@ -89,7 +90,32 @@ static bool hasFlashing(const uint8_t *src) {
   return false;
 }
 
-static void renderText(const uint8_t *src, int dotRow, bool flashOn) {
+// The //e's video ROM holds the alternate set: $00-$3F inverse, $40-$5F
+// MouseText, $60-$7F inverse lower case, $80-$FF normal. In the primary
+// set $40-$7F flash instead, with the inverse characters of $00-$3F.
+static void renderTextIie(const uint8_t *src, int dotRow, bool flashOn,
+                          bool altChar) {
+  uint8_t *p = pixels + ST_LEFT;
+  for (int col = 0; col < 40; col++, p += 7) {
+    unsigned code = src[col];
+    uint8_t flip = 0;
+    if (!altChar && code >= 0x40 && code < 0x80) {
+      code &= 0x3F;
+      if (!flashOn) flip = 0x7F;
+    }
+    uint8_t bits =
+        charRom != NULL ? (uint8_t)(~charRom[code * 8 + dotRow] & 0x7F) : 0;
+    bits ^= flip;
+    for (int i = 0; i < 7; i++) p[i] = ((bits >> i) & 1) ? WHITE : BLACK;
+  }
+}
+
+static void renderText(const uint8_t *src, int dotRow, bool flashOn,
+                       bool altChar) {
+  if (charRomIie) {
+    renderTextIie(src, dotRow, flashOn, altChar);
+    return;
+  }
   uint8_t *p = pixels + ST_LEFT;
   for (int col = 0; col < 40; col++, p += 7) {
     uint8_t code = src[col];
@@ -176,8 +202,9 @@ void a2screen_init(void) {
   convertAll = true;
 }
 
-void a2screen_setCharRom(const uint8_t *rom) {
+void a2screen_setCharRom(const uint8_t *rom, bool iie) {
   charRom = rom;
+  charRomIie = iie;
   convertAll = true;
 }
 
@@ -185,6 +212,7 @@ int a2screen_update(uint32_t appleFrame) {
   const uint8_t *ram = a2machine_ram();
   uint8_t video = a2machine_videoMode();
   bool page2 = (video & A2MACHINE_VIDEO_PAGE2) != 0;
+  bool altChar = (video & A2MACHINE_VIDEO_ALTCHAR) != 0;
   // The ][+ flashes at about 2 Hz.
   bool flashOn = ((appleFrame >> 4) & 1) != 0;
   volatile uint16_t *stamps = A2WINDOW_WORDS(A2WINDOW_STAMPS_OFFSET);
@@ -210,13 +238,16 @@ int a2screen_update(uint32_t appleFrame) {
       kind = KIND_TEXT;
       seed = KIND_TEXT | 0x20;
     }
-    if (kind == KIND_TEXT && flashOn && hasFlashing(src)) seed |= 0x10;
+    if (kind == KIND_TEXT && flashOn && !altChar && hasFlashing(src)) {
+      seed |= 0x10;
+    }
+    if (kind == KIND_TEXT && altChar) seed |= 0x40;
     uint32_t hash = hashLine(src, seed);
     if (!convertAll && hash == lineHash[y]) continue;
     lineHash[y] = hash;
     switch (kind) {
       case KIND_TEXT:
-        renderText(src, y & 7, flashOn);
+        renderText(src, y & 7, flashOn, altChar);
         break;
       case KIND_LORES:
         renderLores(src, (y & 4) != 0);
@@ -261,7 +292,7 @@ void a2screen_showText(const char *const rows[], int count, int invertRow) {
     const char *text = (row < count && rows[row] != NULL) ? rows[row] : "";
     uint8_t codes[40];
     textCodes(text, row == invertRow, codes);
-    renderText(codes, y & 7, false);
+    renderText(codes, y & 7, false, false);
     packLine(A2WINDOW_WORDS(A2WINDOW_SCREEN_OFFSET + y * A2WINDOW_LINE_BYTES));
     stamps[y] = renderingFrame;
   }

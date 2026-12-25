@@ -18,7 +18,7 @@
  * <rom> is the 12 KB image of $D000-$FFFF, or 16 KB of $C000-$FFFF, or
  * 32 KB whose last 16 KB are $C000-$FFFF; a ROM with the //e's ID byte
  * ($06 at $FBB3) runs a //e;
- * char.rom the 2 KB video ROM, p5.rom the Disk II's 256-byte boot ROM, disk
+ * char.rom the 2 KB video ROM (the //e's: 4 KB), p5.rom the Disk II's 256-byte boot ROM, disk
  * a 140 KB .dsk/.do (DOS order) or .po (ProDOS order), or a .nib. Apple's
  * ROMs are not part of this repository.
  *
@@ -39,7 +39,7 @@
 #include "a2window.h"
 
 static uint8_t rom[A2MACHINE_IIE_ROM_SIZE];
-static uint8_t charRom[0x800];
+static uint8_t charRom[0x1000];
 static uint8_t p5Rom[A2DISK_SLOT_ROM_BYTES];
 static uint8_t image[A2DISK_TRACKS * A2DISK_TRACK_NIBBLES];  // .nib's size
 static bool imageProdos;
@@ -494,9 +494,11 @@ int main(int argc, char **argv) {
 
   bool haveChar = argc > 5 && strcmp(argv[5], "-") != 0;
   if (haveChar) {
+    // The ][+'s 2 KB, or the //e's 4 KB (the first of an 8 KB file).
+    size_t want = model == A2MACHINE_IIE ? 0x1000 : 0x800;
     FILE *c = fopen(argv[5], "rb");
-    if (c == NULL || fread(charRom, 1, sizeof(charRom), c) != sizeof(charRom)) {
-      fprintf(stderr, "%s: want 2048 bytes\n", argv[5]);
+    if (c == NULL || fread(charRom, 1, want, c) != want) {
+      fprintf(stderr, "%s: want %zu bytes\n", argv[5], want);
       return 1;
     }
     fclose(c);
@@ -532,7 +534,7 @@ int main(int argc, char **argv) {
   a2machine_setPaddle(1, 128);
   a2machine_setButtons(0x01);
   a2screen_init();
-  a2screen_setCharRom(haveChar ? charRom : NULL);
+  a2screen_setCharRom(haveChar ? charRom : NULL, model == A2MACHINE_IIE);
   // A second to boot first: the Monitor's reset routine clears the keyboard
   // strobe, so a key typed meanwhile is lost, as on the real machine.
   run(60, NULL);

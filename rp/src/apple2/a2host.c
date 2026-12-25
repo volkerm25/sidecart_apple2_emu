@@ -84,7 +84,7 @@ static void core1Main(void) {
   hostRunning = true;
   while (true) {
     if (powerCycleRequested) {
-      a2machine_init(A2MACHINE_IIPLUS, systemRom);
+      a2machine_init(a2roms_model(), systemRom);
       a2disk_init(a2roms_diskRom());
       powerCycleRequested = false;
     }
@@ -113,10 +113,10 @@ bool a2host_start(void) {
   const uint8_t *rom = a2roms_load();
   if (rom == NULL) return false;
   systemRom = rom;
-  a2machine_init(A2MACHINE_IIPLUS, rom);
+  a2machine_init(a2roms_model(), rom);
   a2disk_init(a2roms_diskRom());
   a2sound_init();
-  a2screen_setCharRom(a2roms_charRom());
+  a2screen_setCharRom(a2roms_charRom(), a2roms_model() == A2MACHINE_IIE);
   multicore_launch_core1(core1Main);
   return true;
 }

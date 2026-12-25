@@ -119,7 +119,8 @@ static void render(void) {
   const char *rows[ROWS];
   memset(text, 0, sizeof(text));
   const char *disk = a2drive_name();
-  snprintf(text[0], COLS + 1, "APPLE ][+ - DISKS IN " A2DRIVE_FOLDER);
+  snprintf(text[0], COLS + 1, "APPLE %s - DISKS IN " A2DRIVE_FOLDER,
+           a2roms_model() == A2MACHINE_IIE ? "//E" : "][+");
   snprintf(text[1], COLS + 1, "DRIVE 1: %.31s", disk[0] ? disk : "EMPTY");
   // How the emulation ran before the menu paused it: frames per second,
   // core 1's load and its longest frame, and where the drive's head is.

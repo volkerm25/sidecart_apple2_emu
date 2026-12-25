@@ -171,8 +171,8 @@ static void showTitle() {
   snprintf(title, sizeof(title),
            "\x1B"
            "E"
-           "Apple ][+ - %s - %lu MHz %s\n",
-           RELEASE_VERSION, (unsigned long)(clock_get_hz(clk_sys) / 1000000),
+           "Apple %s - %s - %lu MHz %s\n",
+           a2roms_model() == A2MACHINE_IIE ? "//e" : "][+", RELEASE_VERSION, (unsigned long)(clock_get_hz(clk_sys) / 1000000),
            VOLTAGE_VALUES[RP2040_VOLTAGE]);
   term_printString(title);
 }

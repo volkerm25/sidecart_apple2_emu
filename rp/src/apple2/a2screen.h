@@ -31,6 +31,7 @@
 #ifndef A2SCREEN_H
 #define A2SCREEN_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -41,9 +42,9 @@ extern "C" {
 // Call before the ST can read the window.
 void a2screen_init(void);
 
-// The character ROM (A2ROMS_CHAR_SIZE bytes) for text; NULL draws text
-// lines black.
-void a2screen_setCharRom(const uint8_t *charRom);
+// The character ROM for text, the ][+'s (A2ROMS_CHAR_SIZE bytes) or with
+// iie the //e's (A2ROMS_IIE_CHAR_SIZE); NULL draws text lines black.
+void a2screen_setCharRom(const uint8_t *charRom, bool iie);
 
 // Convert the lines that changed, from the Apple's RAM and video switches
 // as they are now; appleFrame (the Apple's frame count) times the flashing.

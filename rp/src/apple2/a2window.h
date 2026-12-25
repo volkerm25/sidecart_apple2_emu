@@ -13,7 +13,8 @@
  *   SAMPLE_COUNT 2 B  sample blocks written so far (counts up, wraps)
  *   SAMPLES    512 B  a ring of 4 blocks of 128 YM2149 volumes, block n at
  *                     (n mod 4) * 128 (see a2sound.h)
- *   ROM      12288 B  the Apple's ROM, $D000-$FFFF (a2roms.c), and
+ *   ROM      16384 B  the Apple's ROM, the //e's $C000-$FFFF or the ][+'s
+ *                     $D000-$FFFF (a2roms.c), and
  *   DISK_ROM   256 B  the Disk II's P5 ROM: not for the ST, which never
  *                     reads them; here they take no RAM of their own
  *
@@ -55,7 +56,7 @@ extern uint8_t a2test_window[];
 #define A2WINDOW_SAMPLE_BLOCK 128
 #define A2WINDOW_ROM_OFFSET \
   (A2WINDOW_SAMPLES_OFFSET + A2WINDOW_SAMPLE_BLOCKS * A2WINDOW_SAMPLE_BLOCK)
-#define A2WINDOW_ROM_SIZE 0x3000
+#define A2WINDOW_ROM_SIZE 0x4000
 #define A2WINDOW_DISK_ROM_OFFSET (A2WINDOW_ROM_OFFSET + A2WINDOW_ROM_SIZE)
 #define A2WINDOW_DISK_ROM_SIZE 0x100
 #define A2WINDOW_END_OFFSET \

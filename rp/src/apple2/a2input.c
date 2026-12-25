@@ -60,6 +60,10 @@ static int translate(uint8_t scan, uint8_t ascii) {
     default:
       break;
   }
+  // The //e's keyboard gives $00-$7F, lower case and DELETE included.
+  if (a2machine_model() == A2MACHINE_IIE) {
+    return (ascii == 0 || ascii >= 0x80) ? KEY_DROP : ascii;
+  }
   if (ascii >= 'a' && ascii <= 'z') return ascii - 'a' + 'A';
   // The ][+ keyboard gives $00-$5F; nothing else, umlauts and DEL included.
   if (ascii == 0 || ascii >= 0x60) return KEY_DROP;
