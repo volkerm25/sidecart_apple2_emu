@@ -14,6 +14,7 @@
 #include "a2roms.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "a2machine.h"
@@ -53,14 +54,15 @@ static const char *const diskNames[] = {"disk2.rom", "341-0027.rom",
 // The 6502 reads the ROM all the time; from flash it would compete with the
 // code for the 16 KB cache. The ROM and the P5 ROM sit in the cartridge
 // window, past what the ST reads (a2window.h), which is RAM as fast as any
-// and costs none of the RAM the rest needs. The character ROM, read for
-// every text line, does not fit there.
+// and costs none of the RAM the rest needs. The character ROM, read only
+// for text lines that changed, is read from its copy in flash; charInRam
+// holds the file only while a2roms_load compares it with that copy.
 _Static_assert(A2WINDOW_ROM_SIZE == ROM_SIZE, "the ROM's place in the window");
 _Static_assert(A2WINDOW_DISK_ROM_SIZE == A2ROMS_DISK_SIZE,
                "the P5 ROM's place in the window");
 #define romInRam (A2WINDOW_BASE + A2WINDOW_ROM_OFFSET)
 #define diskInRam (A2WINDOW_BASE + A2WINDOW_DISK_ROM_OFFSET)
-static uint8_t charInRam[A2ROMS_CHAR_SIZE];
+static uint8_t *charInRam;
 static bool haveChar;
 static bool haveDisk;
 
@@ -168,6 +170,11 @@ const uint8_t *a2roms_load(void) {
   }
   // The character ROM, the same way; the Apple runs without it.
   haveChar = false;
+  charInRam = malloc(A2ROMS_CHAR_SIZE);
+  if (charInRam == NULL) {
+    snprintf(statusText, sizeof(statusText), "no memory for the ROMs");
+    return NULL;
+  }
   if (openFirst(charNames, NAMES(charNames), &file, &name)) {
     haveChar = readTail(&file, charInRam, A2ROMS_CHAR_SIZE, A2ROMS_CHAR_SIZE);
     f_close(&file);
@@ -187,19 +194,25 @@ const uint8_t *a2roms_load(void) {
   }
   Descriptor descriptor = {DESCRIPTOR_MAGIC, haveChar ? 1u : 0u,
                            haveDisk ? 1u : 0u};
-  if (!flashMatches(&descriptor)) {
+  bool flashed = flashMatches(&descriptor);
+  if (!flashed) {
     writeFlash(&descriptor);
-    if (!flashMatches(&descriptor)) {
-      snprintf(statusText, sizeof(statusText), "flash write failed");
-      return NULL;
-    }
+    flashed = flashMatches(&descriptor);
+  }
+  free(charInRam);
+  charInRam = NULL;
+  if (!flashed) {
+    snprintf(statusText, sizeof(statusText), "flash write failed");
+    return NULL;
   }
   snprintf(statusText, sizeof(statusText), "][+%s%s",
            haveChar ? "" : ", no char ROM", haveDisk ? "" : ", no P5 ROM");
   return romInRam;
 }
 
-const uint8_t *a2roms_charRom(void) { return haveChar ? charInRam : NULL; }
+const uint8_t *a2roms_charRom(void) {
+  return haveChar ? __a2roms_flash_start + CHAR_OFFSET : NULL;
+}
 
 const uint8_t *a2roms_diskRom(void) { return haveDisk ? diskInRam : NULL; }
 

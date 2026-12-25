@@ -155,11 +155,25 @@ target_sources(${PROJECT_NAME} PRIVATE
 # Create map/bin/hex/uf2 files
 pico_add_extra_outputs(${PROJECT_NAME})
 
-# Apple ][+ emulator: the machine, its ROM and core 1 in apple2/, around the
-# 6502 of the Reload emulator (third_party/reload-emulator, never edited in
-# place; only src/chips/mos6502cpu.h is used, included by a2machine.c).
+# Apple ][+ and //e emulator: the machine, its ROM and core 1 in apple2/,
+# around the 6502 of the Reload emulator (third_party/reload-emulator, never
+# edited in place; only src/chips/mos6502cpu.h is used, included by
+# a2machine.c) and the 65C02 tools/gen_65c02.py generates from it into the
+# build directory.
 set(RELOAD_SRC ${CMAKE_CURRENT_LIST_DIR}/../../third_party/reload-emulator/src)
+set(A2_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/gen)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_command(
+    OUTPUT ${A2_GEN_DIR}/chips/mos65c02cpu.h
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${A2_GEN_DIR}/chips
+    COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_65c02.py
+        ${RELOAD_SRC}/chips/mos6502cpu.h ${A2_GEN_DIR}/chips/mos65c02cpu.h
+    DEPENDS ${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_65c02.py
+        ${RELOAD_SRC}/chips/mos6502cpu.h
+    COMMENT "Generating the 65C02 from Reload's 6502")
 target_sources(${PROJECT_NAME} PRIVATE
+    ${A2_GEN_DIR}/chips/mos65c02cpu.h
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2machine.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2roms.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2host.c
@@ -171,7 +185,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2state.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2sound.c)
 set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/apple2/a2machine.c
-    PROPERTIES INCLUDE_DIRECTORIES "${RELOAD_SRC}")
+    PROPERTIES INCLUDE_DIRECTORIES "${RELOAD_SRC};${A2_GEN_DIR}")
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apple2)
 # The emulator runs without Wi-Fi (see lwipopts.h and emul.c).
 add_compile_definitions(A2_NO_WIFI=1)

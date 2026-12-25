@@ -1,7 +1,8 @@
 /**
  * File: a2test.c
- * Description: Runs the Apple ][+ (rp/src/apple2/a2machine.c with Reload's
- * 6502) on the PC, without hardware.
+ * Description: Runs the Apple ][+ and //e (rp/src/apple2/a2machine.c with
+ * Reload's 6502 and the 65C02 generated from it) on the PC, without
+ * hardware.
  * License: GPL v3
  *
  *   a2test                          self-test with a built-in program
@@ -14,11 +15,14 @@
  *                                   disk image boot the disk in slot 6
  *                                   ("-" leaves out.ppm or char.rom out)
  *
- * <rom> is the 12 KB image of $D000-$FFFF, or 16 KB of $C000-$FFFF;
+ * <rom> is the 12 KB image of $D000-$FFFF, or 16 KB of $C000-$FFFF, or
+ * 32 KB whose last 16 KB are $C000-$FFFF; a ROM with the //e's ID byte
+ * ($06 at $FBB3) runs a //e;
  * char.rom the 2 KB video ROM, p5.rom the Disk II's 256-byte boot ROM, disk
  * a 140 KB .dsk/.do (DOS order) or .po (ProDOS order), or a .nib. Apple's
  * ROMs are not part of this repository.
  *
+ * A2TEST_TYPE_AT=n: start typing text n frames into the run.
  * A2TEST_STATE=n: after the run, save the state, run n frames, load the
  * state, run the n frames again and compare RAM, registers and picture.
  */
@@ -34,7 +38,7 @@
 #include "a2sound.h"
 #include "a2window.h"
 
-static uint8_t rom[A2MACHINE_ROM_SIZE];
+static uint8_t rom[A2MACHINE_IIE_ROM_SIZE];
 static uint8_t charRom[0x800];
 static uint8_t p5Rom[A2DISK_SLOT_ROM_BYTES];
 static uint8_t image[A2DISK_TRACKS * A2DISK_TRACK_NIBBLES];  // .nib's size
@@ -104,6 +108,66 @@ static const uint8_t selfTestCard[] = {
     0x60,              // 031D RTS
 };
 
+// The //e self-test, at $C400 of the //e's internal ROM (written for this
+// test, no Apple code), reached from $FF00 with INTCXROM on, so that it
+// keeps running while it switches the Language Card. It leaves its results
+// in main memory at $0300.
+static const uint8_t iieTestStart[] = {
+    0x8D, 0x07, 0xC0,  // FF00 STA $C007    INTCXROM on
+    0x4C, 0x00, 0xC4,  // FF03 JMP $C400
+};
+static const uint8_t iieTest[] = {
+    0x8D, 0x05, 0xC0,  // C400 STA $C005    RAMWRT on
+    0xA9, 0xAA,        // C403 LDA #$AA
+    0x8D, 0x00, 0x08,  // C405 STA $0800    auxiliary
+    0x8D, 0x04, 0xC0,  // C408 STA $C004    RAMWRT off
+    0xA9, 0x55,        // C40B LDA #$55
+    0x8D, 0x00, 0x08,  // C40D STA $0800    main
+    0x8D, 0x03, 0xC0,  // C410 STA $C003    RAMRD on
+    0xAD, 0x00, 0x08,  // C413 LDA $0800    $AA
+    0x8D, 0x00, 0x03,  // C416 STA $0300
+    0xAD, 0x13, 0xC0,  // C419 LDA $C013    RAMRD: bit 7
+    0x8D, 0x02, 0x03,  // C41C STA $0302
+    0x8D, 0x02, 0xC0,  // C41F STA $C002    RAMRD off
+    0xAD, 0x00, 0x08,  // C422 LDA $0800    $55
+    0x8D, 0x01, 0x03,  // C425 STA $0301
+    0x8D, 0x09, 0xC0,  // C428 STA $C009    ALTZP on
+    0xA9, 0x11,        // C42B LDA #$11
+    0x85, 0x10,        // C42D STA $10      auxiliary zero page
+    0x8D, 0x08, 0xC0,  // C42F STA $C008    ALTZP off
+    0xA9, 0x22,        // C432 LDA #$22
+    0x85, 0x10,        // C434 STA $10      main zero page
+    0x8D, 0x09, 0xC0,  // C436 STA $C009    ALTZP on
+    0xA5, 0x10,        // C439 LDA $10      $11
+    0x8D, 0x03, 0x03,  // C43B STA $0303
+    0xAD, 0x83, 0xC0,  // C43E LDA $C083    the card's RAM, bank 2:
+    0xAD, 0x83, 0xC0,  // C441 LDA $C083    read and write
+    0xA9, 0x77,        // C444 LDA #$77
+    0x8D, 0x00, 0xD0,  // C446 STA $D000    the auxiliary card
+    0x8D, 0x08, 0xC0,  // C449 STA $C008    ALTZP off
+    0xAD, 0x00, 0xD0,  // C44C LDA $D000    the main card: 0
+    0x8D, 0x05, 0x03,  // C44F STA $0305
+    0x8D, 0x09, 0xC0,  // C452 STA $C009    ALTZP on
+    0xAD, 0x00, 0xD0,  // C455 LDA $D000    $77
+    0x8D, 0x04, 0x03,  // C458 STA $0304
+    0x8D, 0x08, 0xC0,  // C45B STA $C008    ALTZP off
+    0xAD, 0x82, 0xC0,  // C45E LDA $C082    the ROM again
+    0x8D, 0x01, 0xC0,  // C461 STA $C001    80STORE on
+    0x8D, 0x55, 0xC0,  // C464 STA $C055    PAGE2: auxiliary
+    0xA9, 0xC1,        // C467 LDA #$C1
+    0x8D, 0x00, 0x04,  // C469 STA $0400
+    0x8D, 0x54, 0xC0,  // C46C STA $C054    PAGE1: main
+    0xA9, 0xC2,        // C46F LDA #$C2
+    0x8D, 0x00, 0x04,  // C471 STA $0400
+    0x8D, 0x00, 0xC0,  // C474 STA $C000    80STORE off
+    0xAD, 0x00, 0xC3,  // C477 LDA $C300    internal ROM: $A5
+    0x8D, 0x06, 0x03,  // C47A STA $0306
+    0xA9, 0xFF,        // C47D LDA #$FF
+    0x8D, 0x07, 0x03,  // C47F STA $0307
+    0x9C, 0x07, 0x03,  // C482 STZ $0307    65C02: 0
+    0x80, 0xFE,        // C485 BRA $C485
+};
+
 static void printScreen(void) {
   for (int row = 0; row < 24; row++) {
     char text[41];
@@ -156,7 +220,7 @@ static double run(int frames, const char *text) {
 }
 
 // Saved states in memory, as a2state.c writes them to a file.
-static uint8_t stateBuffer[0x14000];
+static uint8_t stateBuffer[0x24000];  // a //e's state: about 128 KB
 static unsigned stateAt;
 
 static bool stateToBuffer(void *data, unsigned size) {
@@ -341,6 +405,38 @@ static int diskTestRun(void) {
   return failed;
 }
 
+static int iieSelfTestRun(void) {
+  memset(rom, 0, sizeof(rom));
+  memcpy(rom + 0x3F00, iieTestStart, sizeof(iieTestStart));
+  memcpy(rom + 0x0400, iieTest, sizeof(iieTest));
+  rom[0x0300] = 0xA5;  // $C300
+  rom[0x3FFC] = 0x00;  // reset vector: $FF00
+  rom[0x3FFD] = 0xFF;
+  a2machine_init(A2MACHINE_IIE, rom);
+  a2machine_frame();
+  const uint8_t *main = a2machine_ram(), *aux = a2machine_auxRam();
+  A2MachineRegs r;
+  a2machine_getRegs(&r);
+  int failed = 0;
+  failed += check("//e: test program ran to its end",
+                  r.pc >= 0xC485 && r.pc <= 0xC487);
+  failed += check("//e: RAMWRT writes auxiliary memory",
+                  aux[0x0800] == 0xAA && main[0x0800] == 0x55);
+  failed += check("//e: RAMRD reads auxiliary memory",
+                  main[0x0300] == 0xAA && main[0x0301] == 0x55);
+  failed += check("//e: RAMRD status at $C013", main[0x0302] & 0x80);
+  failed += check("//e: ALTZP", aux[0x10] == 0x11 && main[0x10] == 0x22 &&
+                                    main[0x0303] == 0x11);
+  failed += check("//e: auxiliary Language Card",
+                  main[0x0304] == 0x77 && main[0x0305] == 0x00);
+  failed += check("//e: 80STORE with PAGE2",
+                  aux[0x0400] == 0xC1 && main[0x0400] == 0xC2);
+  failed += check("//e: internal ROM at $C300", main[0x0306] == 0xA5);
+  failed += check("//e: 65C02 STZ", main[0x0307] == 0x00);
+  failed += check("//e: state saved and loaded", stateRoundTrip(5));
+  return failed;
+}
+
 static int selfTestRun(void) {
   memset(rom, 0, sizeof(rom));
   memcpy(rom + 0x2F00, selfTest, sizeof(selfTest));
@@ -348,7 +444,7 @@ static int selfTestRun(void) {
   memcpy(rom + 0x2F60, selfTestCard, sizeof(selfTestCard));
   rom[0x2FFC] = 0x00;  // reset vector: $FF00
   rom[0x2FFD] = 0xFF;
-  a2machine_init(rom);
+  a2machine_init(A2MACHINE_IIPLUS, rom);
   run(5, "AB");
   printScreen();
   char row0[41], row8[41], row16[41];
@@ -365,6 +461,7 @@ static int selfTestRun(void) {
   failed += check("text mode", a2machine_videoMode() == A2MACHINE_VIDEO_TEXT);
   failed += check("state saved and loaded", stateRoundTrip(30));
   failed += diskTestRun();
+  failed += iieSelfTestRun();
   return failed == 0 ? 0 : 1;
 }
 
@@ -376,14 +473,22 @@ int main(int argc, char **argv) {
     perror(argv[1]);
     return 1;
   }
-  static uint8_t file[0x4000 + 1];
+  static uint8_t file[0x8000 + 1];
   size_t size = fread(file, 1, sizeof(file), f);
   fclose(f);
-  if (size != 0x3000 && size != 0x4000) {
-    fprintf(stderr, "%s: want 12288 or 16384 bytes, not %zu\n", argv[1], size);
+  if (size != 0x3000 && size != 0x4000 && size != 0x8000) {
+    fprintf(stderr, "%s: want 12288, 16384 or 32768 bytes, not %zu\n",
+            argv[1], size);
     return 1;
   }
-  memcpy(rom, file + size - A2MACHINE_ROM_SIZE, A2MACHINE_ROM_SIZE);
+  // The ID byte at $FBB3: $06 on a //e.
+  A2MachineModel model = size >= 0x4000 && file[size - (0x10000 - 0xFBB3)] == 0x06
+                             ? A2MACHINE_IIE
+                             : A2MACHINE_IIPLUS;
+  size_t romSize =
+      model == A2MACHINE_IIE ? A2MACHINE_IIE_ROM_SIZE : A2MACHINE_ROM_SIZE;
+  memcpy(rom, file + size - romSize, romSize);
+  printf("%s\n", model == A2MACHINE_IIE ? "Apple //e" : "Apple ][+");
   int frames = argc > 2 ? atoi(argv[2]) : 120;
   const char *text = argc > 3 ? argv[3] : NULL;
 
@@ -417,7 +522,7 @@ int main(int argc, char **argv) {
     fclose(c);
     p5 = p5Rom;
   }
-  a2machine_init(rom);
+  a2machine_init(model, rom);
   a2disk_init(p5);
   if (p5 != NULL) a2disk_insert(true);
   // A joystick held left and centred vertically, its button down, so that
@@ -431,6 +536,12 @@ int main(int argc, char **argv) {
   // A second to boot first: the Monitor's reset routine clears the keyboard
   // strobe, so a key typed meanwhile is lost, as on the real machine.
   run(60, NULL);
+  const char *typeAt = getenv("A2TEST_TYPE_AT");
+  int wait = typeAt != NULL ? atoi(typeAt) : 0;
+  if (wait > 0 && wait < frames) {
+    run(wait, NULL);
+    frames -= wait;
+  }
   double us = run(frames, text);
   printf("%d frames, %.1f us/frame on this PC (the Apple's: %d)\n", frames, us,
          A2MACHINE_FRAME_US);

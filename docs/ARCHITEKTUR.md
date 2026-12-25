@@ -230,6 +230,28 @@ Language Card in eine Tabelle). Ein //e bräuchte 64 KB Zusatzspeicher und ein 1
 - 6502-Code aus dem Flash (Test, nicht übernommen): weitere 19,4 KB, 60 fps gehalten,
   Last 54 % → 70 %, schlechtester Frame 102 %. Reserve für den //e.
 
+## 2h. 65C02 und Speicher des //e (2026-12-25, ][+ auf dem Gerät getestet)
+
+Ziel: Apple //e enhanced mit 128 KB. ROMs vom Anwender: `APPLE2E.ROM` (32 KB, die letzten
+16 KB sind `$C000-$FFFF`, MD5 von CD/EF passen zu 342-0304-A/342-0303-A, also enhanced)
+und das Video-ROM 342-0265-A (4 KB, MD5 `9123fff3442c0e688cc6816be88dd4ab`).
+
+- Reload hat keinen 65C02, auch upstream nicht. `tools/gen_65c02.py` erzeugt ihn beim Build
+  aus `mos6502cpu.h` (Blöcke der illegalen Opcodes ersetzt, neue Namen `mos65c02cpu`):
+  neue Befehle, JMP (abs) ohne Seitenfehler, D gelöscht bei BRK/IRQ/NMI/Reset, N/Z im
+  Dezimalmodus, übrige Opcodes NOPs mit 65C02-Länge. Rockwell-Befehle nur mit `--rockwell`.
+  Nicht nachgebildet: Extratakt im Dezimalmodus, 6-Takt-RMW abs,X, andere Leerzugriffe.
+- Test: `tools/host/cputest.c` mit Klaus Dormanns Binaries (GPL, nicht im Repo):
+  6502_functional_test auf beiden CPUs PASS, 65C02_extended_opcodes_test (mit Rockwell) PASS.
+- `a2machine.c`: beide Modelle; `$0000-$BFFF` über vier Bereiche (ZP/Stack, Rest, Text 1,
+  Hi-Res 1) mit je einem Lese- und Schreibzeiger; aux-Language-Card über ALTZP; internes
+  ROM `$C100-$CFFF`; Status `$C011-$C01F`; DHIRES. Self-Test (eigenes Programm) 10 PASS.
+  Host: `APPLE2E.ROM` bootet zu `]`, Rampage läuft bis zur Spielerauswahl (DHIRES).
+- RAM: aux 64 KB statt Code im RAM. `a2machine.c` und `a2disk.c` laufen aus dem Flash,
+  der Zeichensatz wird aus der Flash-Kopie gelesen. Heap bis zum Fenster 26.820 Byte.
+  Gerät (][+): 59,9 fps, Last 67 %, schlechtester Frame 111 %; Heap nach Reset 8.244,
+  Spitze 14.532.
+
 ## 3. Abbildung auf den ST
 
 - **Bild:** Apple II 280 × 192 (Text 40 × 24 mit 7 × 8 Zeichen, Lo-Res 40 × 48, Hi-Res

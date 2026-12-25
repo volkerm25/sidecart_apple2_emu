@@ -84,7 +84,7 @@ static void core1Main(void) {
   hostRunning = true;
   while (true) {
     if (powerCycleRequested) {
-      a2machine_init(systemRom);
+      a2machine_init(A2MACHINE_IIPLUS, systemRom);
       a2disk_init(a2roms_diskRom());
       powerCycleRequested = false;
     }
@@ -113,7 +113,7 @@ bool a2host_start(void) {
   const uint8_t *rom = a2roms_load();
   if (rom == NULL) return false;
   systemRom = rom;
-  a2machine_init(rom);
+  a2machine_init(A2MACHINE_IIPLUS, rom);
   a2disk_init(a2roms_diskRom());
   a2sound_init();
   a2screen_setCharRom(a2roms_charRom());
