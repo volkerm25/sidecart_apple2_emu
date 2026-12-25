@@ -183,27 +183,36 @@ static void renderHires(const uint8_t *src) {
 }
 
 // Double hi-res in low resolution: the 560 dots, per byte column the
-// auxiliary byte's seven then the main one's, make 140 pixels of four dots
-// each; each pixel is two ST pixels wide. Its colour is the lo-res colour
-// whose pattern the four dots are, one dot later in the colour cycle: the
-// first dot is bit 1 of the colour, the fourth bit 0 (checked on Rampage's
-// title picture).
+// auxiliary byte's seven then the main one's, as 280 ST pixels of two dots
+// each. A pixel with both dots dark is black; else it takes the colour of
+// the four dots around it (one before, its two, one after), each dot
+// standing for the bit of the colour its place in the colour cycle gives,
+// the first dot of the line bit 1 (checked on Rampage's title picture). So
+// fine detail, white text on a picture for one, keeps the shape it has on a
+// colour monitor instead of becoming blocks of four dots.
 static void renderDhires(const uint8_t *aux, const uint8_t *src) {
-  uint8_t *p = pixels + ST_LEFT;
-  uint32_t dots = 0;
-  int have = 0;
+  uint32_t dots[18] = {0};  // 560 dots, dot d in bit d % 32 of word d / 32
   for (int col = 0; col < 40; col++) {
-    dots |= (uint32_t)(aux[col] & 0x7F) << have;
-    dots |= (uint32_t)(src[col] & 0x7F) << (have + 7);
-    have += 14;
-    while (have >= 4) {
-      uint8_t c = (uint8_t)(((dots << 1) | ((dots >> 3) & 1)) & 15);
-      p[0] = p[1] = c;
-      p += 2;
-      dots >>= 4;
-      have -= 4;
-    }
+    uint32_t pair = (uint32_t)(aux[col] & 0x7F) |
+                    ((uint32_t)(src[col] & 0x7F) << 7);
+    int d = col * 14;
+    dots[d >> 5] |= pair << (d & 31);
+    if ((d & 31) > 32 - 14) dots[(d >> 5) + 1] |= pair >> (32 - (d & 31));
   }
+#define DOT(d) \
+  ((d) >= 0 && (d) < 560 ? (dots[(d) >> 5] >> ((d) & 31)) & 1u : 0u)
+  uint8_t *p = pixels + ST_LEFT;
+  for (int k = 0; k < 280; k++) {
+    int d = 2 * k;
+    if (!(DOT(d) | DOT(d + 1))) {
+      p[k] = BLACK;
+      continue;
+    }
+    unsigned c = 0;
+    for (int e = d - 1; e <= d + 2; e++) c |= DOT(e) << ((e + 1) & 3);
+    p[k] = (uint8_t)c;
+  }
+#undef DOT
 }
 
 // A medium-resolution line, written dot by dot: per 16 dots, planes 0 and

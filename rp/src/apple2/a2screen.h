@@ -16,9 +16,9 @@
  * The //e: 80 columns (560 dots, the even columns from auxiliary memory)
  * turn the frame to ST medium resolution, 640 x 200 in four greys, where
  * the frame's other lines show each of their pixels twice in the grey of
- * its colour; double hi-res, 140 x 192 in the 16 lo-res colours, stays in low
- * resolution with each pixel two ST pixels wide (in a medium frame: its
- * 560 dots in white).
+ * its colour; double hi-res stays in low resolution, 280 ST pixels of two
+ * dots each in the 16 lo-res colours, each the colour of the four dots
+ * around it (in a medium frame: its 560 dots in white).
  *
  * Colours: the ST palette is fixed, entry n is the Apple's lo-res colour n
  * (0 black, the ST's border too, 15 white); hi-res uses 3 violet, 6 blue,
