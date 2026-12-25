@@ -282,16 +282,21 @@ static int writePicture(const char *path) {
     return 1;
   }
   const volatile uint16_t *pal = A2WINDOW_WORDS(A2WINDOW_PALETTE_OFFSET);
-  fprintf(f, "P6\n320 200\n255\n");
+  // Medium resolution (80 columns): 640 x 200, two planes.
+  bool medium = A2WINDOW_WORDS(A2WINDOW_REZ_OFFSET)[0] != 0;
+  int width = medium ? 640 : 320;
+  int planes = medium ? 2 : 4;
+  fprintf(f, "P6\n%d 200\n255\n", width);
   for (int y = 0; y < 200; y++) {
     int line = y - 4;
-    for (int x = 0; x < 320; x++) {
+    for (int x = 0; x < width; x++) {
       int c = 0;
       if (line >= 0 && line < A2WINDOW_LINES) {
         const volatile uint16_t *w = A2WINDOW_WORDS(
-            A2WINDOW_SCREEN_OFFSET + line * A2WINDOW_LINE_BYTES + (x / 16) * 8);
+            A2WINDOW_SCREEN_OFFSET + line * A2WINDOW_LINE_BYTES +
+            (x / 16) * 2 * planes);
         int bit = 15 - (x & 15);
-        for (int plane = 0; plane < 4; plane++) {
+        for (int plane = 0; plane < planes; plane++) {
           c |= ((w[plane] >> bit) & 1) << plane;
         }
       }

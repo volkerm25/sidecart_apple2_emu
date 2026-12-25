@@ -10,12 +10,13 @@
 ; must be PC-relative (`lea label(pc), a0`).
 ;
 ; The RP emulates the Apple and keeps its picture in the cartridge window
-; as ST low-resolution lines, with a frame number, the palette and, per
-; line, the number of the frame that last changed it (rp/src/apple2/
-; a2window.h, a2screen.h). The ST never writes back: it draws into one of
-; two screens while the other is shown, copying only the lines whose stamp
-; is newer than the frame that screen holds ((int16)(stamp - held) > 0),
-; then shows it from the next VBL on and sets the palette. A line the RP
+; as ST lines, with a frame number, the frame's resolution (low, or medium
+; when the //e shows 80 columns), the palette and, per line, the number of
+; the frame that last changed it (rp/src/apple2/a2window.h, a2screen.h).
+; The ST never writes back: it draws into one of two screens while the
+; other is shown, copying only the lines whose stamp is newer than the
+; frame that screen holds ((int16)(stamp - held) > 0), then shows it from
+; the next VBL on and sets the resolution and the palette. A line the RP
 ; changes while it is being copied carries a stamp newer than the frame
 ; number read before the pass, so it is copied again on that screen's next
 ; pass.
@@ -60,7 +61,9 @@ VIDEO_LINE_BYTES	equ 160
 VIDEO_SCREEN_SIZE	equ VIDEO_LINES*VIDEO_LINE_BYTES
 VIDEO_SCREEN_ADDR	equ APP_FREE_ADDR
 VIDEO_FRAME_ADDR	equ VIDEO_SCREEN_ADDR+VIDEO_SCREEN_SIZE
-VIDEO_PALETTE_ADDR	equ VIDEO_FRAME_ADDR+2
+; Word: the frame's ST resolution, 0 low, 1 medium.
+VIDEO_REZ_ADDR		equ VIDEO_FRAME_ADDR+2
+VIDEO_PALETTE_ADDR	equ VIDEO_REZ_ADDR+2
 VIDEO_STAMPS_ADDR	equ VIDEO_PALETTE_ADDR+32
 ; Word: the RP's boot number, never 0.
 BOOT_ID_ADDR		equ VIDEO_STAMPS_ADDR+VIDEO_LINES*2
@@ -118,6 +121,7 @@ FRCLOCK			equ $466		; VBL counter
 VIDEO_BASE_HI		equ $ffff8201
 VIDEO_BASE_MID		equ $ffff8203
 SYNC_MODE		equ $ffff820a		; bit 1: 0 = 60 Hz, 1 = 50 Hz
+SHIFTER_REZ		equ $ffff8260		; 0 low, 1 medium
 PALETTE_REGS		equ $ffff8240
 YM_SELECT		equ $ffff8800		; register select / read; data at +2
 TIMER_A_VECTOR		equ $134
@@ -318,11 +322,12 @@ userfw:
 	move.w	ST_PENDING(a4), ST_HELD(a4,d0.w)
 
 	; Show the screen just drawn from the next VBL on, then set the
-	; palette.
+	; resolution and the palette.
 	add.w	d0, d0
 	move.l	ST_SCREENS(a4,d0.w), d0
 	bsr	set_screen
 	bsr	wait_vbl
+	move.b	VIDEO_REZ_ADDR+1, SHIFTER_REZ.w
 	lea	VIDEO_PALETTE_ADDR, a0
 	movem.l	(a0), d0-d7
 	movem.l	d0-d7, PALETTE_REGS.w
@@ -411,6 +416,7 @@ userfw:
 	move.l	ST_TOS_SCREEN(a4), d0
 	bsr	set_screen
 	bsr	wait_vbl
+	clr.b	SHIFTER_REZ.w
 	pea	ST_PALETTE_SAVE(a4)
 	move.w	#XB_Setpalette, -(sp)
 	trap	#14

@@ -4,8 +4,9 @@
  * reads at $FA0000 + offset. Mirrored in target/atarist/src/userfw.s.
  * License: GPL v3
  *
- *   SCREEN   30720 B  the Apple's 192 lines as ST low-resolution lines
+ *   SCREEN   30720 B  the Apple's 192 lines as ST lines of 160 bytes
  *   FRAME        2 B  number of the last finished frame (counts up, wraps)
+ *   REZ          2 B  that frame's ST resolution: 0 low, 1 medium
  *   PALETTE     32 B  the 16 ST palette words
  *   STAMPS     384 B  per line: number of the frame that last changed it
  *   BOOT_ID      2 B  a number the RP picks at each boot, never 0
@@ -46,7 +47,8 @@ extern uint8_t a2test_window[];
 
 #define A2WINDOW_SCREEN_OFFSET CHANDLER_APP_FREE_OFFSET
 #define A2WINDOW_FRAME_OFFSET (A2WINDOW_SCREEN_OFFSET + A2WINDOW_SCREEN_SIZE)
-#define A2WINDOW_PALETTE_OFFSET (A2WINDOW_FRAME_OFFSET + 2)
+#define A2WINDOW_REZ_OFFSET (A2WINDOW_FRAME_OFFSET + 2)
+#define A2WINDOW_PALETTE_OFFSET (A2WINDOW_REZ_OFFSET + 2)
 #define A2WINDOW_STAMPS_OFFSET (A2WINDOW_PALETTE_OFFSET + 32)
 #define A2WINDOW_BOOT_ID_OFFSET (A2WINDOW_STAMPS_OFFSET + 2 * A2WINDOW_LINES)
 #define A2WINDOW_QUIT_OFFSET (A2WINDOW_BOOT_ID_OFFSET + 2)

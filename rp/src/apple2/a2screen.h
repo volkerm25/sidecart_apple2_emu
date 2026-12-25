@@ -1,8 +1,8 @@
 /**
  * File: a2screen.h
- * Description: Turns the Apple's picture into an ST low-resolution screen
- * in the cartridge window (layout in a2window.h), from which the ST copies
- * the lines that changed.
+ * Description: Turns the Apple's picture into an ST screen in the
+ * cartridge window (layout in a2window.h), from which the ST copies the
+ * lines that changed.
  * License: GPL v3
  *
  * Lines: the Apple's 192, each 280 pixels from ST pixel 20 on; the viewer
@@ -12,6 +12,13 @@
  * white, a lone one violet, green, blue or orange by its column and its
  * byte's bit 7, and a gap of one dot between two lone dots takes their
  * colour), and the mixed mode's four text rows at the bottom.
+ *
+ * The //e: 80 columns (560 dots, the even columns from auxiliary memory)
+ * turn the frame to ST medium resolution, 640 x 200 in four greys, where
+ * the frame's other lines show each of their pixels twice in the grey of
+ * its colour; double hi-res, 140 x 192 in the 16 lo-res colours, stays in low
+ * resolution with each pixel two ST pixels wide (in a medium frame: its
+ * 560 dots in white).
  *
  * Colours: the ST palette is fixed, entry n is the Apple's lo-res colour n
  * (0 black, the ST's border too, 15 white); hi-res uses 3 violet, 6 blue,

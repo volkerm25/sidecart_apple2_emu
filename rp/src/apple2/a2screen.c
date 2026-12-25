@@ -28,7 +28,20 @@
 #define GREEN 12
 #define WHITE 15
 
-enum { KIND_TEXT = 1, KIND_LORES = 2, KIND_HIRES = 3 };
+enum {
+  KIND_TEXT = 1,
+  KIND_LORES = 2,
+  KIND_HIRES = 3,
+  KIND_TEXT80 = 4,  // the //e's 80 columns
+  KIND_DHIRES = 5,  // the //e's double hi-res
+};
+
+// In a medium-resolution frame (80 columns on screen) the colours become
+// four greys, by their brightness.
+static const uint8_t greyOf[16] = {0, 1, 1, 2, 1, 2, 2, 2,
+                                   1, 2, 2, 2, 2, 3, 2, 3};
+static const uint16_t greyPalette[4] = {0x000, 0x333, 0x555, 0x777};
+static uint16_t publishedRez;
 
 // The Apple's 16 lo-res colours as ST palette words ($0RGB, 0-7 each),
 // from the NTSC colours as most emulators show them.
@@ -93,19 +106,24 @@ static bool hasFlashing(const uint8_t *src) {
 // The //e's video ROM holds the alternate set: $00-$3F inverse, $40-$5F
 // MouseText, $60-$7F inverse lower case, $80-$FF normal. In the primary
 // set $40-$7F flash instead, with the inverse characters of $00-$3F.
+// The dots of one row of a //e character, bit 0 the left one.
+static uint8_t glyphIie(unsigned code, int dotRow, bool flashOn,
+                        bool altChar) {
+  uint8_t flip = 0;
+  if (!altChar && code >= 0x40 && code < 0x80) {
+    code &= 0x3F;
+    if (!flashOn) flip = 0x7F;
+  }
+  uint8_t bits =
+      charRom != NULL ? (uint8_t)(~charRom[code * 8 + dotRow] & 0x7F) : 0;
+  return bits ^ flip;
+}
+
 static void renderTextIie(const uint8_t *src, int dotRow, bool flashOn,
                           bool altChar) {
   uint8_t *p = pixels + ST_LEFT;
   for (int col = 0; col < 40; col++, p += 7) {
-    unsigned code = src[col];
-    uint8_t flip = 0;
-    if (!altChar && code >= 0x40 && code < 0x80) {
-      code &= 0x3F;
-      if (!flashOn) flip = 0x7F;
-    }
-    uint8_t bits =
-        charRom != NULL ? (uint8_t)(~charRom[code * 8 + dotRow] & 0x7F) : 0;
-    bits ^= flip;
+    uint8_t bits = glyphIie(src[col], dotRow, flashOn, altChar);
     for (int i = 0; i < 7; i++) p[i] = ((bits >> i) & 1) ? WHITE : BLACK;
   }
 }
@@ -164,6 +182,102 @@ static void renderHires(const uint8_t *src) {
   }
 }
 
+// Double hi-res in low resolution: the 560 dots, per byte column the
+// auxiliary byte's seven then the main one's, make 140 pixels of four dots
+// each; each pixel is two ST pixels wide. Its colour is the lo-res colour
+// whose pattern the four dots are, one dot later in the colour cycle: the
+// first dot is bit 1 of the colour, the fourth bit 0 (checked on Rampage's
+// title picture).
+static void renderDhires(const uint8_t *aux, const uint8_t *src) {
+  uint8_t *p = pixels + ST_LEFT;
+  uint32_t dots = 0;
+  int have = 0;
+  for (int col = 0; col < 40; col++) {
+    dots |= (uint32_t)(aux[col] & 0x7F) << have;
+    dots |= (uint32_t)(src[col] & 0x7F) << (have + 7);
+    have += 14;
+    while (have >= 4) {
+      uint8_t c = (uint8_t)(((dots << 1) | ((dots >> 3) & 1)) & 15);
+      p[0] = p[1] = c;
+      p += 2;
+      dots >>= 4;
+      have -= 4;
+    }
+  }
+}
+
+// A medium-resolution line, written dot by dot: per 16 dots, planes 0 and
+// 1, the leftmost dot in bit 15. 640 dots: 40 black, the Apple's 560, 40
+// black.
+typedef struct {
+  volatile uint16_t *out;
+  uint32_t plane0, plane1;
+  int count;
+} MidLine;
+
+static inline void midDot(MidLine *m, unsigned grey) {
+  m->plane0 = (m->plane0 << 1) | (grey & 1u);
+  m->plane1 = (m->plane1 << 1) | (grey >> 1);
+  if (++m->count == 16) {
+    m->out[0] = (uint16_t)m->plane0;
+    m->out[1] = (uint16_t)m->plane1;
+    m->out += 2;
+    m->count = 0;
+  }
+}
+
+static void midBlack(MidLine *m, int dots) {
+  while (dots-- > 0) midDot(m, 0);
+}
+
+// 80 columns: the even ones from auxiliary memory, the odd ones from main.
+static void midText80(volatile uint16_t *out, const uint8_t *aux,
+                      const uint8_t *src, int dotRow, bool flashOn,
+                      bool altChar) {
+  MidLine m = {out, 0, 0, 0};
+  midBlack(&m, 40);
+  for (int col = 0; col < 80; col++) {
+    uint8_t code = (col & 1) ? src[col >> 1] : aux[col >> 1];
+    uint8_t bits = glyphIie(code, dotRow, flashOn, altChar);
+    for (int i = 0; i < 7; i++) midDot(&m, ((bits >> i) & 1) ? 3 : 0);
+  }
+  midBlack(&m, 40);
+}
+
+// Double hi-res in medium resolution: the 560 dots in white and black.
+static void midDhires(volatile uint16_t *out, const uint8_t *aux,
+                      const uint8_t *src) {
+  MidLine m = {out, 0, 0, 0};
+  midBlack(&m, 40);
+  for (int col = 0; col < 40; col++) {
+    for (int i = 0; i < 7; i++) midDot(&m, ((aux[col] >> i) & 1) ? 3 : 0);
+    for (int i = 0; i < 7; i++) midDot(&m, ((src[col] >> i) & 1) ? 3 : 0);
+  }
+  midBlack(&m, 40);
+}
+
+// The low-resolution line in pixels as a medium one: each pixel twice, in
+// the grey of its colour.
+static void midFromPixels(volatile uint16_t *out) {
+  MidLine m = {out, 0, 0, 0};
+  for (int x = 0; x < 320; x++) {
+    unsigned g = greyOf[pixels[x]];
+    midDot(&m, g);
+    midDot(&m, g);
+  }
+}
+
+// The palette for the resolution: the 16 colours for low, four greys for
+// medium.
+static void publishRez(uint16_t rez) {
+  volatile uint16_t *pal = A2WINDOW_WORDS(A2WINDOW_PALETTE_OFFSET);
+  for (unsigned i = 0; i < 16; i++) {
+    pal[i] = rez ? (i < 4 ? greyPalette[i] : 0) : palette[i];
+  }
+  A2WINDOW_WORDS(A2WINDOW_REZ_OFFSET)[0] = rez;
+  publishedRez = rez;
+}
+
 // The line in pixels into ST low-resolution words: per 16 pixels, planes 0
 // to 3, the leftmost pixel in bit 15. Each colour's plane bits sit one per
 // byte of a word, so eight pixels shift into four planes at once.
@@ -189,8 +303,7 @@ void a2screen_init(void) {
   memset(pixels, BLACK, sizeof(pixels));
   volatile uint16_t *screen = A2WINDOW_WORDS(A2WINDOW_SCREEN_OFFSET);
   for (unsigned i = 0; i < A2WINDOW_SCREEN_SIZE / 2; i++) screen[i] = 0;
-  volatile uint16_t *pal = A2WINDOW_WORDS(A2WINDOW_PALETTE_OFFSET);
-  for (unsigned i = 0; i < 16; i++) pal[i] = palette[i];
+  publishRez(0);
   // Every line counts as changed in frame 1, newer than anything an ST
   // buffer can have copied (it starts by copying everything anyway).
   renderingFrame = 1;
@@ -210,9 +323,19 @@ void a2screen_setCharRom(const uint8_t *rom, bool iie) {
 
 int a2screen_update(uint32_t appleFrame) {
   const uint8_t *ram = a2machine_ram();
+  const uint8_t *auxRam = a2machine_auxRam();
   uint8_t video = a2machine_videoMode();
   bool page2 = (video & A2MACHINE_VIDEO_PAGE2) != 0;
   bool altChar = (video & A2MACHINE_VIDEO_ALTCHAR) != 0;
+  bool col80 = (video & A2MACHINE_VIDEO_80COL) != 0;
+  // Double hi-res needs 80COL and HIRES too.
+  bool dhires = col80 && (video & A2MACHINE_VIDEO_DHIRES) &&
+                (video & A2MACHINE_VIDEO_HIRES);
+  // Medium resolution for 80 columns of text on screen.
+  bool textShownHere = (video & (A2MACHINE_VIDEO_TEXT |
+                                 A2MACHINE_VIDEO_MIXED)) != 0;
+  uint16_t rez = (col80 && textShownHere) ? 1 : 0;
+  if (rez != publishedRez) convertAll = true;
   // The ][+ flashes at about 2 Hz.
   bool flashOn = ((appleFrame >> 4) & 1) != 0;
   volatile uint16_t *stamps = A2WINDOW_WORDS(A2WINDOW_STAMPS_OFFSET);
@@ -225,27 +348,49 @@ int a2screen_update(uint32_t appleFrame) {
     } else {
       kind = (video & A2MACHINE_VIDEO_HIRES) ? KIND_HIRES : KIND_LORES;
     }
+    if (kind == KIND_TEXT && col80) kind = KIND_TEXT80;
+    if (kind == KIND_HIRES && dhires) kind = KIND_DHIRES;
     // A copy, so the hash and the picture come from the same bytes while
-    // core 1 writes on.
+    // core 1 writes on; 80 columns and double hi-res take the auxiliary
+    // bytes as well.
+    uint16_t address = (kind == KIND_HIRES || kind == KIND_DHIRES)
+                           ? hiresAddress(y, page2)
+                           : textAddress(y >> 3, page2);
     uint8_t src[40];
-    memcpy(src,
-           ram + (kind == KIND_HIRES ? hiresAddress(y, page2)
-                                     : textAddress(y >> 3, page2)),
-           sizeof(src));
-    uint32_t seed = (uint32_t)kind;
+    uint8_t aux[40];
+    bool withAux = kind == KIND_TEXT80 || kind == KIND_DHIRES;
+    memcpy(src, ram + address, sizeof(src));
+    if (withAux) memcpy(aux, auxRam + address, sizeof(aux));
+    uint32_t seed = (uint32_t)kind | ((uint32_t)rez << 8);
     if (messageOn && y < 8) {
       memcpy(src, messageCodes, sizeof(src));
       kind = KIND_TEXT;
-      seed = KIND_TEXT | 0x20;
+      withAux = false;
+      seed = KIND_TEXT | 0x20 | ((uint32_t)rez << 8);
     }
-    if (kind == KIND_TEXT && flashOn && !altChar && hasFlashing(src)) {
+    bool textKind = kind == KIND_TEXT || kind == KIND_TEXT80;
+    if (textKind && flashOn && !altChar &&
+        (hasFlashing(src) || (withAux && hasFlashing(aux)))) {
       seed |= 0x10;
     }
-    if (kind == KIND_TEXT && altChar) seed |= 0x40;
+    if (textKind && altChar) seed |= 0x40;
     uint32_t hash = hashLine(src, seed);
+    if (withAux) hash = hashLine(aux, hash);
     if (!convertAll && hash == lineHash[y]) continue;
     lineHash[y] = hash;
+    volatile uint16_t *out =
+        A2WINDOW_WORDS(A2WINDOW_SCREEN_OFFSET + y * A2WINDOW_LINE_BYTES);
     switch (kind) {
+      case KIND_TEXT80:
+        midText80(out, aux, src, y & 7, flashOn, altChar);
+        break;
+      case KIND_DHIRES:
+        if (rez) {
+          midDhires(out, aux, src);
+        } else {
+          renderDhires(aux, src);
+        }
+        break;
       case KIND_TEXT:
         renderText(src, y & 7, flashOn, altChar);
         break;
@@ -256,12 +401,21 @@ int a2screen_update(uint32_t appleFrame) {
         renderHires(src);
         break;
     }
-    packLine(A2WINDOW_WORDS(A2WINDOW_SCREEN_OFFSET + y * A2WINDOW_LINE_BYTES));
+    if (kind != KIND_TEXT80 && !(kind == KIND_DHIRES && rez)) {
+      if (rez) {
+        midFromPixels(out);
+      } else {
+        packLine(out);
+      }
+    }
     stamps[y] = renderingFrame;
     converted++;
   }
   convertAll = false;
   if (converted > 0) {
+    // The lines and their resolution together (the ST sets the resolution
+    // it reads after copying).
+    if (rez != publishedRez) publishRez(rez);
     A2WINDOW_WORDS(A2WINDOW_FRAME_OFFSET)[0] = renderingFrame;
     renderingFrame++;
   }
@@ -287,6 +441,7 @@ void a2screen_setMessage(const char *text) {
 
 void a2screen_showText(const char *const rows[], int count, int invertRow) {
   volatile uint16_t *stamps = A2WINDOW_WORDS(A2WINDOW_STAMPS_OFFSET);
+  if (publishedRez != 0) publishRez(0);  // the menu is in low resolution
   for (int y = 0; y < A2WINDOW_LINES; y++) {
     int row = y >> 3;
     const char *text = (row < count && rows[row] != NULL) ? rows[row] : "";
