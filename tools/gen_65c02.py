@@ -18,6 +18,9 @@ The Apple //e enhanced has a 65C02 without the Rockwell bit instructions, so
 their opcodes (x7, xF) are one-byte NOPs. --rockwell builds BBR/BBS/RMB/SMB
 instead, which Klaus Dormann's prebuilt 65C02 test needs.
 
+The includer may define MOS65C02CPU_TICK_ATTR, attributes for the
+implementation of mos65c02cpu_tick (a section in RAM, for instance).
+
 Not modelled: the extra cycle of ADC/SBC in decimal mode, the 6-cycle
 ASL/LSR/ROL/ROR abs,X without a page crossing, and the 65C02's dummy
 accesses where they differ from the 6502's (read-read-write instead of
@@ -324,6 +327,14 @@ def main(argv):
         "        c->A = (ah << 4) | (al & 0x0F);\n    } else {\n",
         "        c->A = (ah << 4) | (al & 0x0F);\n        _NZ(c->A);\n    } else {\n",
         count=2,
+    )
+
+    # A hook for the tick's attributes.
+    text = replace_once(
+        text,
+        "void mos6502cpu_tick(mos6502cpu_t* c) {\n",
+        "#ifndef MOS65C02CPU_TICK_ATTR\n#define MOS65C02CPU_TICK_ATTR\n#endif\n"
+        "MOS65C02CPU_TICK_ATTR void mos6502cpu_tick(mos6502cpu_t* c) {\n",
     )
 
     # Its own names, so that the 6502 and the 65C02 can be built side by side.

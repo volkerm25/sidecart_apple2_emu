@@ -368,11 +368,13 @@ add_definitions(-DPICO_FLASH_ASSUME_CORE0_SAFE=1)
 # with the setup menu: 1,696 bytes at the deepest. PICO_HEAP_SIZE is the heap
 # the link guarantees: a build whose static data leaves less fails to link.
 # Measured with the Apple: 21,240 bytes at the peak (Wi-Fi up, a disk in, the
-# F10 menu with 20 images, a state saved), so 26 KB leaves about 5 KB.
+# F10 menu with 20 images, a state saved), so 25 KB leaves about 4 KB; the
+# disk menu's list of names grows with the images on the card, and what does
+# not fit makes malloc return NULL, which every allocation checks.
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     PICO_STACK_SIZE=0x1000
     PICO_USE_STACK_GUARDS=1
-    PICO_HEAP_SIZE=0x6800)
+    PICO_HEAP_SIZE=0x6400)
 
 # HTTP only, or HTTP and HTTPS downloads (see APP_DOWNLOAD_HTTPS above)
 add_definitions(-DAPP_DOWNLOAD_HTTPS=${APP_DOWNLOAD_HTTPS})

@@ -23,12 +23,15 @@
 // whole send with its retries is 4 x 135 = 540. The viewer sends one input
 // command of 14 samples a frame at most; the longest wait without a drain is
 // bringing Wi-Fi up (about 0.9 s) or writing a saved state, a few hundred
-// milliseconds. 2^12 words (4,096 samples, 8 KB) holds over 70 frames of
-// input with every retry, or seven of the largest sends. A lap beyond that is
+// milliseconds. 2^11 words (2,048 samples, 4 KB) holds over 35 frames of
+// input with every retry, or three of the largest sends. A lap beyond that is
 // counted in commOverruns and its samples dropped.
-// The ring must be aligned to its size for the DMA's address wrap, and a
-// smaller ring also wastes less RAM on that alignment.
-#define COMM_RING_BITS 13u
+// The ring must be aligned to its size for the DMA's address wrap. So that
+// the alignment wastes no RAM, it has a section of its own, which
+// memmap_rp.ld puts at the top of RAM (aligned there, as the cartridge
+// window right above starts at 192 KB); the link fails if its size changes
+// without the linker script.
+#define COMM_RING_BITS 12u
 #define COMM_RING_SIZE_BYTES (1ul << COMM_RING_BITS)
 #define COMM_RING_WORDS (COMM_RING_SIZE_BYTES / sizeof(uint16_t))
 #define COMM_RING_MASK (COMM_RING_WORDS - 1u)
@@ -38,7 +41,7 @@
 #define COMM_DMA_REARM_THRESHOLD (0x80000000u)
 
 static uint16_t commRing[COMM_RING_WORDS]
-    __attribute__((aligned(COMM_RING_SIZE_BYTES)));
+    __attribute__((aligned(COMM_RING_SIZE_BYTES), section(".comm_ring")));
 static uint32_t commReadIdx = 0;
 // Samples captured since the channel was last armed, as of the last poll.
 static uint32_t commLastWritten = 0;

@@ -18,6 +18,16 @@
 #include <assert.h>  // the 6502 asserts its unreachable steps directly
 #include <string.h>
 
+// The //e's 65C02 and the frame loop run from RAM: from flash, core 1
+// shares the 16 KB cache with core 0 and a frame took up to 272% of its
+// time. The ][+'s 6502 stays in flash (its worst frame there: 111%).
+#ifdef A2_HOST_TEST
+#define A2_IN_RAM
+#else
+#define A2_IN_RAM __attribute__((section(".time_critical.a2machine"), noinline))
+#endif
+#define MOS65C02CPU_TICK_ATTR A2_IN_RAM
+
 #define CHIPS_IMPL
 #define CHIPS_ASSERT(c) ((void)0)
 // Third-party code: its warnings are not ours to fix.
@@ -412,7 +422,7 @@ void a2machine_reset(void) {
     (c)->data = b.data;                         \
   } while (0)
 
-void a2machine_frame(void) {
+A2_IN_RAM void a2machine_frame(void) {
   memset(speakerSlots, 0, sizeof(speakerSlots));
   speakerEdge = 0;
   if (iie) {
