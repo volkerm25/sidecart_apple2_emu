@@ -33,10 +33,11 @@ typedef struct {
   uint32_t speakerClicks;
 } A2HostStats;
 
-// Bring the ROM from the SD card (a2roms), power the Apple on and start
-// emulating it on core 1. Call once. False, with nothing started, when
-// there is no usable ROM (a2roms_status says why).
-bool a2host_start(void);
+// Bring the ROM from the SD card (a2roms; the //e's first, or with
+// preferIIPlus the ][+'s), power the Apple on and start emulating it on core
+// 1. Call at boot, or after a2host_stop to start afresh. False, with nothing
+// started, when there is no usable ROM (a2roms_status says why).
+bool a2host_start(bool preferIIPlus);
 
 // Hold core 1 in reset. Call before anything that writes the flash or
 // leaves this app: core 1 executes from flash (XIP), which a flash write

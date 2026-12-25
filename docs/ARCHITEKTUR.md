@@ -252,6 +252,23 @@ und das Video-ROM 342-0265-A (4 KB, MD5 `9123fff3442c0e688cc6816be88dd4ab`).
   Gerät (][+): 59,9 fps, Last 67 %, schlechtester Frame 111 %; Heap nach Reset 8.244,
   Spitze 14.532.
 
+## 2i. ROMs, Bild, Leistung und Modellwahl des //e (2026-12-25, auf dem Gerät getestet)
+
+- ROMs (`a2roms.c`): erst die des //e (ID-Byte `$FBB3` = `$06`), sonst die des ][+;
+  Flash-Ablage mit Modell im Deskriptor, System-ROM 16 KB im Fenster. Einstellung `MODEL`
+  (0 //e, 1 ][+), Taste `C` im Setup-Menü startet Kern 1 mit dem anderen Modell neu.
+- Video-ROM 342-0265-A: 0-Bits leuchten, Bit 0 links; erste 2 KB im Aufbau des
+  Alternativsatzes, im Primärsatz blinken `$40-$7F` mit den inversen Zeichen von `$00-$3F`.
+- Bild: Wort REZ im Fenster (wie beim CPC), der Viewer setzt `$FF8260` nach dem Kopieren.
+  80 Spalten → mittlere Auflösung (560 Punkte, Grafikzeilen als 4 Graustufen); DHIRES bleibt
+  niedrig, 140 Pixel in 16 Farben. Farbe von vier Punkten: Lores-Farbe, eine Stelle rotiert
+  (am Titelbild von Rampage geprüft).
+- Leistung: 65C02 im Flash: Last 84 %, schlechtester Frame 272 %. Der Befehlsring (DMA, auf
+  seine Größe ausgerichtet) ließ am Anfang von `.bss` 5 KB Lücke; jetzt 4 KB oben im RAM
+  (`.comm_ring`). Damit 65C02-Tick und Frame-Schleife im RAM: Last 71 %, schlechtester
+  Frame 122 %. Heap-Garantie 25 KB, Spitze 17.448 Byte; der Textpuffer des F10-Menüs liegt
+  beim Zeichnen auf dem Heap.
+
 ## 3. Abbildung auf den ST
 
 - **Bild:** Apple II 280 × 192 (Text 40 × 24 mit 7 × 8 Zeichen, Lo-Res 40 × 48, Hi-Res

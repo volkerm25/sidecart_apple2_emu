@@ -115,9 +115,10 @@ static bool loadNames(void) {
 }
 
 static void render(void) {
-  static char text[ROWS][COLS + 1];
+  // On the heap while it draws: static RAM is short (the //e's memory).
+  char(*text)[COLS + 1] = calloc(ROWS, COLS + 1);
+  if (text == NULL) return;
   const char *rows[ROWS];
-  memset(text, 0, sizeof(text));
   const char *disk = a2drive_name();
   snprintf(text[0], COLS + 1, "APPLE %s - DISKS IN " A2DRIVE_FOLDER,
            a2roms_model() == A2MACHINE_IIE ? "//E" : "][+");
@@ -157,6 +158,7 @@ static void render(void) {
   int invertRow =
       (fileCount > 0) ? LIST_FIRST_ROW + (selected - pageStart) : -1;
   a2screen_showText(rows, ROWS, invertRow);
+  free(text);
 }
 
 static void showStatus(const char *text) {

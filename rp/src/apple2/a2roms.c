@@ -197,15 +197,18 @@ static bool flashMatches(const Descriptor *descriptor) {
                  A2ROMS_DISK_SIZE) == 0);
 }
 
-const uint8_t *a2roms_load(void) {
+const uint8_t *a2roms_load(bool preferIIPlus) {
   FIL file;
   const char *name = NULL;
   statusText[0] = '\0';
-  // The system ROM: the //e's from the card, else the ][+'s, else the copy
-  // in flash. A bad file is reported, and the next one tried.
-  if (loadIieRom()) {
+  // The system ROM: the //e's from the card, else the ][+'s (preferIIPlus:
+  // the other way round), else the copy in flash. A bad file is reported,
+  // and the next one tried.
+  if (preferIIPlus && loadIIPlusRom()) {
+    model = A2MACHINE_IIPLUS;
+  } else if (loadIieRom()) {
     model = A2MACHINE_IIE;
-  } else if (loadIIPlusRom()) {
+  } else if (!preferIIPlus && loadIIPlusRom()) {
     model = A2MACHINE_IIPLUS;
   } else if (descriptorValid()) {
     model = (A2MachineModel)DESCRIPTOR->model;

@@ -71,6 +71,7 @@ static void cmdPutBool(const char *arg);
 static void cmdPutString(const char *arg);
 static void cmdApple(const char *arg);
 static void cmdType(const char *arg);
+static void cmdComputer(const char *arg);
 static void emul_factoryReset(void);
 
 // Command table
@@ -80,6 +81,7 @@ static const Command commands[] = {
     {"e", cmdExit},
     {"f", cmdFirmware},
     {"a", cmdApple},
+    {"c", cmdComputer},
     {"type", cmdType},
     {"x", cmdBooster},
     {"?", cmdHelp},
@@ -235,7 +237,9 @@ static void menu(void) {
   // 40 columns takes two rows (the cursor wraps, then the newline).
   term_printString("\n");
   term_printString("[S]ettings | [F]irmware | [A]pple II\n");
-  term_printString("[E]xit desktop | [X] Back to Booster\n");
+  term_printString(a2roms_model() == A2MACHINE_IIE
+                       ? "[E]xit | [X] Booster | [C] Apple ][+\n"
+                       : "[E]xit | [X] Booster | [C] Apple //e\n");
   atariLine(atariLineShown, sizeof(atariLineShown));
   term_printString(atariLineShown);
   term_printString("\n");
@@ -325,6 +329,28 @@ void cmdApple(const char *arg) {
     term_printString(line);
   }
   term_printString("[A] refresh [A 9] lower rows [M] menu\n");
+}
+
+// The model the settings ask for: true for the ][+.
+static bool preferIIPlus(void) {
+  SettingsConfigEntry *model =
+      settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_MODEL);
+  return model != NULL && atoi(model->value) == 1;
+}
+
+// [C]: switch between the //e and the ][+. The choice is saved; the Apple
+// starts afresh with the other model's ROMs (from the card, or the //e's or
+// the ][+'s, whichever is there) and an empty drive.
+void cmdComputer(const char *arg) {
+  (void)arg;
+  bool toIIPlus = a2roms_model() == A2MACHINE_IIE;
+  a2host_stop();  // flash writes: core 1 must not run from flash
+  settings_put_integer(aconfig_getContext(), ACONFIG_PARAM_MODEL,
+                       toIIPlus ? 1 : 0);
+  settings_save(aconfig_getContext(), true);
+  a2drive_eject();
+  (void)a2host_start(toIIPlus);
+  menu();
 }
 
 // Type the argument on the Apple's keyboard, then RETURN. The Apple takes a
@@ -736,7 +762,7 @@ void emul_start() {
   // Start the Apple on core 1, if the SD card or the flash has its ROM.
   // Before the menu, which shows what the ROM loader found (and
   // a2roms_status why it did not start).
-  (void)a2host_start();
+  (void)a2host_start(preferIIPlus());
 
   // 7. Now complete the terminal emulator initialization
   // The terminal emulator is used to interact with the user to configure the

@@ -2,7 +2,8 @@
 
 Play Apple II games on your Atari ST. This microfirmware app turns the
 [SidecarTridge Multi-device](https://docs.sidecartridge.com/sidecartridge-multidevice/)
-into an Apple ][+ with 64 KB and a Disk II drive: the cartridge's RP2040
+into an Apple //e enhanced with 128 KB, or an Apple ][+ with 64 KB, with
+a Disk II drive: the cartridge's RP2040
 runs the Apple, and the Atari ST shows its picture, plays its speaker on
 the YM2149 and lends it keyboard and joystick. Disk images come from the
 cartridge's SD card.
@@ -16,17 +17,27 @@ store's **Testing** channel. Many games run, but not all; the
 - A SidecarTridge Multi-device with the Booster firmware and an SD card.
 - An Atari ST, STE, Mega ST or Mega STE with a **colour monitor**. The
   Apple's picture uses the ST's low resolution at 60 Hz, the Apple's own
-  rate. The app uses only what a plain ST has, so no STE features are
-  needed.
+  rate, and its medium resolution for 80 columns. The app uses only what
+  a plain ST has, so no STE features are needed.
 - A joystick in the ST's joystick port (port 1, not the mouse port).
 - The **Apple ROMs**, which are Apple's and not part of this app. Take
   them from your own machine or from an installation of an Apple II
-  emulator:
+  emulator. For the //e:
+  - `apple2e.rom`: the enhanced //e's ROM (342-0304 and 342-0303), 16 KB
+    (`$C000`-`$FFFF`), or a 32 KB file whose last 16 KB they are, as some
+    emulators keep it (`APPLE2E.ROM`).
+  - `apple2e_video.rom` (4 KB): its video ROM with lower case and
+    MouseText (342-0265).
+
+  For the ][+:
   - `apple2plus.rom`: Applesoft BASIC and the Autostart Monitor, 12 KB
-    (`$D000`-`$FFFF`) or 16 KB (`$C000`-`$FFFF`). Required.
+    (`$D000`-`$FFFF`) or 16 KB (`$C000`-`$FFFF`).
   - `apple2plus_char.rom` (2 KB): the video ROM with the character set
-    (341-0036). Without it, text stays black and F10 returns to the
-    desktop instead of opening the disk menu.
+    (341-0036).
+
+  One of the two system ROMs is required. Without the video ROM, text
+  stays black and F10 returns to the desktop instead of opening the disk
+  menu. For both:
   - `disk2.rom` (256 bytes): the Disk II controller's boot ROM P5
     (341-0027, 16 sectors). Without it, there is no disk drive. A dump
     read straight from the PROM, with its address and data lines in the
@@ -42,8 +53,10 @@ To install it from the Booster:
    **Testing** channel, find **Apple II Emulator** and click
    **Download**.
 2. Copy the ROM files to the folder `/apple2/roms` of the SD card. These
-   names work too: `apple2p.rom` or `apple2_plus.rom` for the system ROM,
-   `apple2plus.chr` for the character set, `341-0027.rom`,
+   names work too: `apple2ee.rom` or `apple2e_enhanced.rom` for the //e's
+   ROM, `342-0265-a.bin`, `342-0265-a.rom` or `apple2e.chr` for its video
+   ROM, `apple2p.rom` or `apple2_plus.rom` for the ][+'s ROM,
+   `apple2plus.chr` for its character set, `341-0027.rom`,
    `disk2_p5.rom`, `disk2.bin` or `341-0027.bin` for the P5 ROM. The app
    creates `/apple2` and `/apple2/roms` at its first start if they are
    missing, so you can also launch it once and then copy the ROMs.
@@ -71,7 +84,9 @@ that the Apple runs even without them on the card.
 /apps/                         the app (see Installation)
 /apple2/                       disk images
 /apple2/Some Game.dsk
-/apple2/roms/apple2plus.rom    the Apple ROMs
+/apple2/roms/apple2e.rom       the Apple ROMs
+/apple2/roms/apple2e_video.rom
+/apple2/roms/apple2plus.rom
 /apple2/roms/apple2plus_char.rom
 /apple2/roms/disk2.rom
 /apple2/states/                saved games (F7), made by the app
@@ -94,17 +109,20 @@ When the ST boots with the cartridge, it shows the app's setup menu:
 | **F** | Start the Apple on the ST |
 | **A** | Apple status (speed, the drive, the 6502, the Apple's text screen) |
 | **S** | Settings |
+| **C** | Switch between the //e and the ][+ |
 | **E** | Leave to the GEM desktop |
 | **X** | Back to the Booster |
 
-The line `Apple ROM` says which ROMs were found ("][+") or what is
+The Apple is a //e when its ROM is on the card, else a ][+; **C** switches
+to the other one (when its ROMs are there too) and keeps the choice. The
+line `Apple ROM` says which Apple runs ("//e" or "][+") or what is
 missing ("no char ROM", "no P5 ROM"). A short press on the cartridge's
 SELECT button restarts the app, for instance after you have copied files
 to the card.
 
 ### Playing
 
-Press **F**: the Apple ][+ starts on the ST with Applesoft's `]` prompt.
+Press **F**: the Apple starts on the ST with Applesoft's `]` prompt.
 Press **F10** for the disk menu, which lists the disk images in `/apple2`
 by name. Its third line shows how fast the Apple runs and where the
 drive's head is.
@@ -142,8 +160,8 @@ top of the picture says what happened.
 ### Keyboard
 
 Keys come through TOS, so the ST's keyboard layout, Shift, Control, Caps
-Lock and key repeat apply. The ][+ has no lower case: letters arrive as
-capitals.
+Lock and key repeat apply. The //e types lower case and Delete; the ][+
+has no lower case: there letters arrive as capitals.
 
 | ST | Apple |
 |---|---|
@@ -156,8 +174,10 @@ capitals.
 | F9 | RESET |
 | F10 | the disk menu |
 
-Keys the ][+ keyboard cannot type (Delete, umlauts, and the characters
-after `_` in ASCII, such as `{`, `|` and `~`) are ignored.
+Keys the Apple's keyboard cannot type (umlauts; on the ][+ also Delete
+and the characters after `_` in ASCII, such as `{`, `|` and `~`) are
+ignored. The //e's Open Apple and Solid Apple keys are the joystick's
+buttons 0 and 1; there are no ST keys for them yet.
 
 ### Joystick
 
@@ -169,6 +189,12 @@ Some games calibrate the joystick at their start: they ask you to push it
 in a direction and press fire. Hold the direction until after you have
 released the button, as these games read the position only then.
 
+### The //e's picture
+
+80 columns turn the ST to its medium resolution (640 x 200) while they are
+on screen; graphics shown together with them become four greys. Double
+hi-res stays in low resolution, in 16 colours at 140 pixels across.
+
 ### Sound
 
 The Apple's speaker becomes samples: the RP2040 measures, 128 times per
@@ -178,9 +204,8 @@ most effects sound as they should; very high tones are muffled.
 
 ## What does not work yet
 
-- **Apple //e games.** The emulated machine is an Apple ][+: no 80
-  columns, no lower case, no double hi-res, no 128 KB. Games that need a
-  //e or 128 KB do not run.
+- **The //e** is the enhanced one, with a 65C02. An original //e's ROM
+  may run on it but is untested. No //c, no IIgs.
 - **`.woz` images.** Many disk images on the internet are `.woz` files
   (bit streams of original disks); the app does not read them yet. Look
   for a `.dsk`, `.do`, `.po` or `.nib` of the same game.
@@ -193,13 +218,14 @@ most effects sound as they should; very high tones are muffled.
 - **The picture.** Hi-res colours follow the usual rule (a dot next to a
   lit one is white, a lone dot violet, green, blue or orange by its
   column), without the finer colour fringes of a real NTSC monitor.
+  Double lo-res shows as lo-res.
 - No Mockingboard, no other cards in the slots, no cassette.
 
 ## When something goes wrong
 
 - **"Apple ROM: …"** in the setup menu says what is missing: check the
-  folder `/apple2/roms` and the file sizes (12 or 16 KB, 2 KB, 256
-  bytes), then press SELECT.
+  folder `/apple2/roms` and the file sizes (//e: 16 or 32 KB and 4 KB;
+  ][+: 12 or 16 KB and 2 KB; P5: 256 bytes), then press SELECT.
 - **A disk boots to the BASIC prompt or hangs:** check that the setup
   menu does not say "no P5 ROM". Then go back to the setup menu and press
   **A**: it shows the drive's track, the 6502's registers and the Apple's
@@ -213,7 +239,8 @@ The app is built on the
 with the development UUID for a Booster in development mode.
 `tools/host/build.sh` builds the same emulator for a Linux PC
 (`tools/host/build/a2test`): without arguments it runs a self-test that
-needs no Apple ROMs; with a ROM, typed text, the character ROM, the P5 ROM
+needs no Apple ROMs (`cputest6502` and `cputest65c02` run Klaus Dormann's
+CPU tests, which are not included); with a ROM, typed text, the character ROM, the P5 ROM
 and a disk image it runs the Apple without the hardware and writes the
 picture as the ST would show it.
 [AGENTS.md](AGENTS.md) describes the build host,
@@ -226,9 +253,10 @@ emulator's design and what was measured on the hardware.
 The 6502 is `mos6502cpu.h` from
 [Reload](https://github.com/vsladkov/reload-emulator) (vsladkov), which
 derives from Andre Weissflog's [chips](https://github.com/floooh/chips)
-(zlib licence). It is included unchanged as a submodule; the Apple around
-it (memory, Language Card, video, keyboard, game port, speaker, Disk II)
-is the app's own. The firmware framework is SidecarTridge's microfirmware
+(zlib licence). It is included unchanged as a submodule; the //e's 65C02
+is generated from it at build time (`tools/gen_65c02.py`). The Apple
+around them (memory, Language Card, the //e's auxiliary memory, video,
+keyboard, game port, speaker, Disk II) is the app's own. The firmware framework is SidecarTridge's microfirmware
 template.
 
 The source code is licensed under the GNU General Public License v3.0;

@@ -15,6 +15,8 @@
 
 #define ACONFIG_PARAM_FOLDER "FOLDER"
 #define ACONFIG_PARAM_MODE "MODE"
+// The Apple: 0 the //e when its ROM is on the card, 1 the ][+.
+#define ACONFIG_PARAM_MODEL "MODEL"
 
 #define ACONFIG_SUCCESS 0
 #define ACONFIG_INIT_ERROR -1

@@ -109,9 +109,12 @@ static void core1Main(void) {
   }
 }
 
-bool a2host_start(void) {
-  const uint8_t *rom = a2roms_load();
+bool a2host_start(bool preferIIPlus) {
+  const uint8_t *rom = a2roms_load(preferIIPlus);
   if (rom == NULL) return false;
+  resetRequested = false;
+  powerCycleRequested = false;
+  paused = false;
   systemRom = rom;
   a2machine_init(a2roms_model(), rom);
   a2disk_init(a2roms_diskRom());

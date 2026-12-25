@@ -6,7 +6,7 @@
  * License: GPL v3
  *
  * The files go into A2ROMS_FOLDER. The Apple is a //e when its ROM is
- * there, else a ][+:
+ * there, else a ][+ (or the other way round, when the ][+ is preferred):
  *   apple2e.rom (or apple2ee.rom, apple2e_enhanced.rom)   the //e
  *     16 KB of $C000-$FFFF, or a 32 KB file whose last 16 KB they are
  *     (the enhanced //e, 342-0304 and 342-0303; its ID byte at $FBB3 must
@@ -49,11 +49,11 @@
 extern "C" {
 #endif
 
-// Core 0, before core 1 starts: bring the ROMs from the SD card to flash if
-// they differ, and into RAM. NULL if there is no usable system ROM
-// (a2roms_status says why), else the ROM for a2machine_init with the model
-// a2roms_model returns.
-const uint8_t *a2roms_load(void);
+// Core 0, core 1 stopped: bring the ROMs from the SD card to flash if they
+// differ, and into RAM; the //e's first, or with preferIIPlus the ][+'s. NULL
+// if there is no usable system ROM (a2roms_status says why), else the ROM for
+// a2machine_init with the model a2roms_model returns.
+const uint8_t *a2roms_load(bool preferIIPlus);
 A2MachineModel a2roms_model(void);
 
 // The character ROM of the model (A2ROMS_CHAR_SIZE or A2ROMS_IIE_CHAR_SIZE

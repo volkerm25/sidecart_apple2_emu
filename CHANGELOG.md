@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Apple //e enhanced with 128 KB.** With its ROMs on the card the app
+  runs a //e: a 65C02 generated from Reload's 6502 at build time, the
+  auxiliary 64 KB with their Language Card, the memory switches and the
+  internal ROM. Its picture: lower case and MouseText, 80 columns in the
+  ST's medium resolution, double hi-res in 16 colours. Its keyboard types
+  lower case and Delete. Rampage, a 128 KB game, now runs.
+- **C** in the setup menu switches between the //e and the ][+.
+- The ROM3 command ring is 4 KB at the top of RAM; the //e's CPU runs
+  from RAM, the ][+'s from flash.
+
 ## v0.1.0 (2026-12-23) - release
 
 The first release of the Apple II emulator, in the store's Testing
