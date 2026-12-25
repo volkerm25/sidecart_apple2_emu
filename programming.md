@@ -591,7 +591,7 @@ The cartridge ROM3 region is no longer a data bank. It is reserved for the comma
 
 `commemul_init()` brings up:
 - A dedicated PIO state machine on `ROM3_GPIO` that waits on the ROM3 chip-select and pushes the 16-bit address onto the RX FIFO.
-- A single DMA channel running in **ring mode** (`channel_config_set_ring`) that drains the FIFO into a 16 KB / 8,192-sample ring buffer. The size holds about two of the largest sends the ST can make, retries included; the arithmetic is next to `COMM_RING_BITS` in `commemul.c`.
+- A single DMA channel running in **ring mode** (`channel_config_set_ring`) that drains the FIFO into an 8 KB / 4,096-sample ring buffer. The size holds seven of the largest sends the ST can make in this app (256 bytes of payload), retries included; the arithmetic is next to `COMM_RING_BITS` in `commemul.c`.
 
 There are no IRQs anywhere in this path. The application drains the ring by calling `commemul_poll(callback)`, which derives the producer index from `dma_hw->ch[ch].transfer_count` and invokes the callback for every new sample. If the application stops draining for long enough that a whole ring arrives, the lap is counted (`commemul_getOverruns()`) and the unread samples are dropped rather than parsed as a mix of old and new ones; the parser then resynchronises on the next header. The channel is re-armed from its live write address long before its transfer count runs out, so capture never stops.
 

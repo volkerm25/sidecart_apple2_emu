@@ -353,11 +353,12 @@ add_definitions(-DPICO_FLASH_ASSUME_CORE0_SAFE=1)
 # walk through SCRATCH_X into the cartridge window below it. Measured on an ST
 # with the setup menu: 1,696 bytes at the deepest. PICO_HEAP_SIZE is the heap
 # the link guarantees: a build whose static data leaves less fails to link.
-# Measured: 13.1 KB of heap at the peak after boot and the menu commands.
+# Measured with the Apple: 21,240 bytes at the peak (Wi-Fi up, a disk in, the
+# F10 menu with 20 images, a state saved), so 26 KB leaves about 5 KB.
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     PICO_STACK_SIZE=0x1000
     PICO_USE_STACK_GUARDS=1
-    PICO_HEAP_SIZE=0x8000)
+    PICO_HEAP_SIZE=0x6800)
 
 # HTTP only, or HTTP and HTTPS downloads (see APP_DOWNLOAD_HTTPS above)
 add_definitions(-DAPP_DOWNLOAD_HTTPS=${APP_DOWNLOAD_HTTPS})

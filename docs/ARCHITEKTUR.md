@@ -213,6 +213,23 @@ P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei stat
   laden, laufen dieselben n Frames und vergleichen RAM, Register und Bild (Lode
   Runner, Guild of Thieves, auch mitten im Laden von der Disk: gleich).
 
+## 2g. RAM freigemacht (2026-12-25, auf dem Gerät getestet)
+
+Anlass: Spiele für den //e mit 128 KB (Rampage: sein 128-KB-Test schaltet ALTZP mit
+`$C009`, was auf dem ][+ nichts tut, besteht deshalb und läuft später in Bank 2 der
+Language Card in eine Tabelle). Ein //e bräuchte 64 KB Zusatzspeicher und ein 16-KB-ROM.
+
+- Gemessen (Heap-Zeile unter `[A]`, zeitweise im F10-Menü): Spitze 21.240 Byte mit
+  Wi-Fi, Disk, F10-Menü (20 Images) und F7. Garantierter Heap jetzt 26 KB (`PICO_HEAP_SIZE`).
+- Protokollpuffer: `MAX_PROTOCOL_PAYLOAD_SIZE` 256 statt `2048 + 64` (ohne Klammern,
+  `payload[]` war 4.160 Byte groß), vier Puffer. Ring der Befehle 8 KB statt 16 KB.
+- System-ROM und P5 im ungenutzten Teil des Cartridge-Fensters hinter dem Sound-Ring
+  (`a2window.h`, `_Static_assert` gegen den Framebuffer); der Zeichensatz bleibt im RAM.
+- Ergebnis: `.bss` 126.216 → 89.864 Byte, Heap bis zum Fenster 37.624 → 73.976 Byte;
+  über die Garantie hinaus 46,2 KB frei. Auf dem Gerät: Heap-Spitze 20.728 Byte.
+- 6502-Code aus dem Flash (Test, nicht übernommen): weitere 19,4 KB, 60 fps gehalten,
+  Last 54 % → 70 %, schlechtester Frame 102 %. Reserve für den //e.
+
 ## 3. Abbildung auf den ST
 
 - **Bild:** Apple II 280 × 192 (Text 40 × 24 mit 7 × 8 Zeichen, Lo-Res 40 × 48, Hi-Res

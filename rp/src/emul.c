@@ -8,6 +8,7 @@
 
 #include "emul.h"
 
+#include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -304,6 +305,15 @@ void cmdApple(const char *arg) {
            (st.video & A2MACHINE_VIDEO_PAGE2) ? " PAGE2" : "",
            (st.video & A2MACHINE_VIDEO_HIRES) ? " HIRES" : "",
            (unsigned long)st.speakerClicks);
+  term_printString(line);
+  // The heap: what is allocated now, the most sbrk has handed out so far
+  // (malloc never gives it back), and all there is up to the cartridge
+  // window.
+  extern char __end__, __StackLimit;
+  struct mallinfo heap = mallinfo();
+  snprintf(line, sizeof(line), "heap used %lu peak %lu of %lu\n",
+           (unsigned long)heap.uordblks, (unsigned long)heap.arena,
+           (unsigned long)(&__StackLimit - &__end__));
   term_printString(line);
   int first = atoi(arg);
   if (first < 0 || first > 9) first = 0;

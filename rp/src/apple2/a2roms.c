@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "a2machine.h"
+#include "a2window.h"
 #include "ff.h"
 #include "hardware/flash.h"
 #include "hardware/sync.h"
@@ -50,11 +51,17 @@ static const char *const diskNames[] = {"disk2.rom", "341-0027.rom",
 #define NAMES(list) (sizeof(list) / sizeof(list[0]))
 
 // The 6502 reads the ROM all the time; from flash it would compete with the
-// code for the 16 KB cache. The character ROM is read for every text line.
-static uint8_t romInRam[ROM_SIZE];
+// code for the 16 KB cache. The ROM and the P5 ROM sit in the cartridge
+// window, past what the ST reads (a2window.h), which is RAM as fast as any
+// and costs none of the RAM the rest needs. The character ROM, read for
+// every text line, does not fit there.
+_Static_assert(A2WINDOW_ROM_SIZE == ROM_SIZE, "the ROM's place in the window");
+_Static_assert(A2WINDOW_DISK_ROM_SIZE == A2ROMS_DISK_SIZE,
+               "the P5 ROM's place in the window");
+#define romInRam (A2WINDOW_BASE + A2WINDOW_ROM_OFFSET)
+#define diskInRam (A2WINDOW_BASE + A2WINDOW_DISK_ROM_OFFSET)
 static uint8_t charInRam[A2ROMS_CHAR_SIZE];
 static bool haveChar;
-static uint8_t diskInRam[A2ROMS_DISK_SIZE];
 static bool haveDisk;
 
 // Not initialised, to keep it out of .data; a2roms_load sets it.

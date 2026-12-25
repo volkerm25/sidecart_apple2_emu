@@ -13,6 +13,9 @@
  *   SAMPLE_COUNT 2 B  sample blocks written so far (counts up, wraps)
  *   SAMPLES    512 B  a ring of 4 blocks of 128 YM2149 volumes, block n at
  *                     (n mod 4) * 128 (see a2sound.h)
+ *   ROM      12288 B  the Apple's ROM, $D000-$FFFF (a2roms.c), and
+ *   DISK_ROM   256 B  the Disk II's P5 ROM: not for the ST, which never
+ *                     reads them; here they take no RAM of their own
  *
  * The ST never writes back. See a2screen.h for the screen protocol. The
  * viewer notes BOOT_ID and QUIT at its start: when BOOT_ID changes (the RP
@@ -50,8 +53,19 @@ extern uint8_t a2test_window[];
 #define A2WINDOW_SAMPLES_OFFSET (A2WINDOW_SAMPLE_COUNT_OFFSET + 2)
 #define A2WINDOW_SAMPLE_BLOCKS 4
 #define A2WINDOW_SAMPLE_BLOCK 128
-#define A2WINDOW_END_OFFSET \
+#define A2WINDOW_ROM_OFFSET \
   (A2WINDOW_SAMPLES_OFFSET + A2WINDOW_SAMPLE_BLOCKS * A2WINDOW_SAMPLE_BLOCK)
+#define A2WINDOW_ROM_SIZE 0x3000
+#define A2WINDOW_DISK_ROM_OFFSET (A2WINDOW_ROM_OFFSET + A2WINDOW_ROM_SIZE)
+#define A2WINDOW_DISK_ROM_SIZE 0x100
+#define A2WINDOW_END_OFFSET \
+  (A2WINDOW_DISK_ROM_OFFSET + A2WINDOW_DISK_ROM_SIZE)
+
+#ifndef A2_HOST_TEST
+// Below the setup menu's framebuffer, which the terminal draws into.
+_Static_assert(A2WINDOW_END_OFFSET <= CHANDLER_FRAMEBUFFER_OFFSET,
+               "the emulator's part of the window overlaps the framebuffer");
+#endif
 
 // The ROM4 engine serves each 16-bit halfword of ROM_IN_RAM as one m68k
 // word, so a native uint16_t store is the word the ST reads.
