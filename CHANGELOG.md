@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.0 (2026-12-26) - release
 
 - **`.woz` disk images** (WOZ 1 and 2, 5.25" only, read only). The drive
   reads their bit streams bit by bit, half tracks included; where a disk
