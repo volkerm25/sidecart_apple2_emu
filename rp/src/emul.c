@@ -231,15 +231,15 @@ static char atariLineShown[TERM_SCREEN_SIZE_X] = {0};
 static void menu(void) {
   menuScreenActive = true;
   showTitle();
-  // As many rows as the template's menu: the page has 24, and a menu that
-  // scrolls moves the network, SELECT and SD card lines away from the rows
-  // term_refreshMenuLiveInfo rewrites, and they show twice. A line of all
-  // 40 columns takes two rows (the cursor wraps, then the newline).
+  // At most 24 rows: a menu that scrolls moves the SELECT and SD card lines
+  // away from the rows term_refreshMenuLiveInfo rewrites. A line of all 40
+  // columns takes two rows (the cursor wraps, then the newline).
   term_printString("\n");
   term_printString("[S]ettings | [F]irmware | [A]pple II\n");
   term_printString(a2roms_model() == A2MACHINE_IIE
                        ? "[E]xit | [X] Booster | [C] Apple ][+\n"
                        : "[E]xit | [X] Booster | [C] Apple //e\n");
+  term_printString("\n");
   atariLine(atariLineShown, sizeof(atariLineShown));
   term_printString(atariLineShown);
   term_printString("\n");
@@ -247,8 +247,8 @@ static void menu(void) {
   snprintf(romLine, sizeof(romLine), "Apple ROM : %s\n", a2roms_status());
   term_printString(romLine);
 
-  // Display network information
-  term_printNetworkInfo();
+  // SELECT and the SD card
+  term_printDeviceInfo();
 
   term_printString("\n");
   term_printString("Select an option: ");
@@ -477,7 +477,7 @@ static void preinit() {
   // Show the title
   showTitle();
   term_printString("\n\n");
-  term_printString("Configuring network... please wait...\n");
+  term_printString("Starting... please wait...\n");
 
   display_refresh();
 }
