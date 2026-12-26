@@ -14,15 +14,19 @@
  * colour), and the mixed mode's four text rows at the bottom.
  *
  * The //e: 80 columns (560 dots, the even columns from auxiliary memory)
- * turn the frame to ST medium resolution, 640 x 200 in four greys, where
- * the frame's other lines show each of their pixels twice in the grey of
- * its colour; double hi-res stays in low resolution, 280 ST pixels of two
- * dots each in the 16 lo-res colours, each the colour of the four dots
- * around it (in a medium frame: its 560 dots in white).
+ * are ST medium resolution, 640 dots. A text frame is all medium, in four
+ * greys (the message row over it shows each pixel twice in the grey of its
+ * colour). In the mixed mode only the four text rows are medium: the REZ
+ * word's high byte names their first line, MIXED_TEXT_LINE, and the viewer
+ * changes the Shifter there; the picture above keeps its colours. Double
+ * hi-res is low resolution, 280 ST pixels of two dots each in the 16 lo-res
+ * colours, each the colour of the four dots around it.
  *
- * Colours: the ST palette is fixed, entry n is the Apple's lo-res colour n
- * (0 black, the ST's border too, 15 white); hi-res uses 3 violet, 6 blue,
- * 9 orange and 12 green, which are the same NTSC hues.
+ * Colours: the ST palette is fixed, the Apple's lo-res colour n in entry n
+ * (0 black, the ST's border too), except white and violet, which change
+ * places: white is entry 3, which medium lines show as their brightest
+ * colour. Hi-res uses violet, 6 blue, 9 orange and 12 green, which are the
+ * same NTSC hues.
  *
  * Changes: each line's 40 source bytes, its kind and, for text with
  * flashing characters, the flash phase are hashed; only a line whose hash
@@ -44,6 +48,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// The REZ word (a2window.h): 0 low resolution, A2SCREEN_REZ_MEDIUM medium,
+// or low from the frame's start and medium from the line in the high byte.
+#define A2SCREEN_REZ_MEDIUM 1
 
 // Clear the screen area, publish the palette, mark every line as changed.
 // Call before the ST can read the window.

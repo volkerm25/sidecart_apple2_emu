@@ -308,20 +308,25 @@ static int writePicture(const char *path) {
     return 1;
   }
   const volatile uint16_t *pal = A2WINDOW_WORDS(A2WINDOW_PALETTE_OFFSET);
-  // Medium resolution (80 columns): 640 x 200, two planes.
-  bool medium = A2WINDOW_WORDS(A2WINDOW_REZ_OFFSET)[0] != 0;
-  int width = medium ? 640 : 320;
-  int planes = medium ? 2 : 4;
+  // Medium resolution (80 columns): 640 x 200, two planes; a frame of both
+  // resolutions is medium from the line in the REZ word's high byte, and
+  // its low lines show each pixel twice.
+  uint16_t rez = A2WINDOW_WORDS(A2WINDOW_REZ_OFFSET)[0];
+  int mediumFrom = rez == 1 ? 0 : (rez >> 8) != 0 ? rez >> 8 : A2WINDOW_LINES;
+  int width = rez != 0 ? 640 : 320;
   fprintf(f, "P6\n%d 200\n255\n", width);
   for (int y = 0; y < 200; y++) {
     int line = y - 4;
+    bool medium = line >= mediumFrom;
+    int planes = medium ? 2 : 4;
     for (int x = 0; x < width; x++) {
       int c = 0;
+      int sx = (width == 640 && !medium) ? x / 2 : x;
       if (line >= 0 && line < A2WINDOW_LINES) {
         const volatile uint16_t *w = A2WINDOW_WORDS(
             A2WINDOW_SCREEN_OFFSET + line * A2WINDOW_LINE_BYTES +
-            (x / 16) * 2 * planes);
-        int bit = 15 - (x & 15);
+            (sx / 16) * 2 * planes);
+        int bit = 15 - (sx & 15);
         for (int plane = 0; plane < planes; plane++) {
           c |= ((w[plane] >> bit) & 1) << plane;
         }

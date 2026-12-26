@@ -6,7 +6,8 @@
  *
  *   SCREEN   30720 B  the Apple's 192 lines as ST lines of 160 bytes
  *   FRAME        2 B  number of the last finished frame (counts up, wraps)
- *   REZ          2 B  that frame's ST resolution: 0 low, 1 medium
+ *   REZ          2 B  that frame's ST resolution: 0 low, 1 medium; or
+ *                     medium from the line in the high byte (a2screen.h)
  *   PALETTE     32 B  the 16 ST palette words
  *   STAMPS     384 B  per line: number of the frame that last changed it
  *   BOOT_ID      2 B  a number the RP picks at each boot, never 0

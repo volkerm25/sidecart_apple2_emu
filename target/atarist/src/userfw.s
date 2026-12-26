@@ -25,6 +25,16 @@
 ; stay black. The Shifter runs at 60 Hz, the Apple's rate, while the viewer
 ; runs, and goes back to the desktop's rate when it leaves.
 ;
+; A frame with the //e's 80 columns below a picture (the mixed mode)
+; starts in low resolution and goes on in medium from the line the RP
+; names, as in the CPC viewer: a routine in the VBL queue sets each frame's
+; resolution and arms MFP Timer B, whose input counts the lines the Shifter
+; displays, for a line before the change; its handler waits for the border
+; to the right of that line and changes the resolution there. So that
+; nothing holds the interrupt up for a line, TOS's ACIA handler and Timer C
+; run at interrupt level 5, where Timer B can interrupt them. Without a
+; free VBL queue slot such a frame stays in low resolution.
+;
 ; Keyboard: TOS keeps it, so its keyboard layout, Shift, Control, Caps
 ; Lock and key repeat apply; the key click is off while the viewer runs.
 ; Once a frame the viewer takes up to six keys from TOS's buffer; F10 goes
@@ -61,7 +71,8 @@ VIDEO_LINE_BYTES	equ 160
 VIDEO_SCREEN_SIZE	equ VIDEO_LINES*VIDEO_LINE_BYTES
 VIDEO_SCREEN_ADDR	equ APP_FREE_ADDR
 VIDEO_FRAME_ADDR	equ VIDEO_SCREEN_ADDR+VIDEO_SCREEN_SIZE
-; Word: the frame's ST resolution, 0 low, 1 medium.
+; Word: the frame's ST resolution, 0 low, 1 medium; or low from the
+; frame's start and medium from the Apple's line in the high byte.
 VIDEO_REZ_ADDR		equ VIDEO_FRAME_ADDR+2
 VIDEO_PALETTE_ADDR	equ VIDEO_REZ_ADDR+2
 VIDEO_STAMPS_ADDR	equ VIDEO_PALETTE_ADDR+32
@@ -101,7 +112,11 @@ ST_KEYS			equ ST_JOY_SENT+2		; MAX_KEYS words
 ST_CACHE		equ ST_KEYS+2*MAX_KEYS			; byte: the Mega STE's cache setting
 ST_QUIT			equ ST_CACHE+2			; word: QUIT_ADDR at the start
 ST_OLD_TIMER_A		equ ST_QUIT+2			; long: TOS's Timer A vector
-ST_SCREEN_SPAN		equ ST_OLD_TIMER_A+4
+ST_VBL_SLOT		equ ST_OLD_TIMER_A+4		; long: our VBL queue slot, or 0
+ST_OLD_TIMERB		equ ST_VBL_SLOT+4		; long: TOS's Timer B vector
+ST_OLD_IERA		equ ST_OLD_TIMERB+4		; byte: MFP IERA at the start
+ST_OLD_IMRA		equ ST_OLD_IERA+1		; byte: MFP IMRA at the start
+ST_SCREEN_SPAN		equ ST_OLD_IMRA+1
 ST_CODE			equ ST_SCREEN_SPAN+2*ST_SCREEN_BYTES+512
 RAM_BUFFER_SIZE		equ ST_CODE+(userfw_end-userfw)
 
@@ -130,6 +145,19 @@ TIMER_A_CONTROL		equ 1			; prescaler 4
 TIMER_A_DATA		equ 80			; 2457600 / 4 / 80 = 7680 Hz
 MFP_TACR		equ $fffffa19
 MFP_ISRA		equ $fffffa0f
+MFP_IERA		equ $fffffa07
+MFP_IPRA		equ $fffffa0b
+MFP_IMRA		equ $fffffa13
+MFP_TBCR		equ $fffffa1b
+MFP_TBDR		equ $fffffa21
+TIMERB_VECTOR		equ $120
+TIMERC_VECTOR		equ $114
+ACIA_VECTOR		equ $118
+VIDEO_COUNT_LOW		equ $ffff8209		; video counter, low byte
+NVBLS			equ $454		; number of VBL queue slots
+VBLQUEUE		equ $456		; pointer to the VBL queue
+SPLIT_WAIT_LOOPS	equ 30			; about a line, then give up
+SPLIT_HOLD_NOPS		equ 8
 XB_Jdisint		equ 26
 XB_Jenabint		equ 27
 XB_Xbtimer		equ 31
@@ -286,6 +314,28 @@ userfw:
 	trap	#14
 	addq.l	#4, sp
 
+	; The resolution routine goes into the first free VBL queue slot, and
+	; Timer B becomes ours (see the top).
+	lea	video_rez(pc), a0
+	clr.w	(a0)
+	clr.l	ST_VBL_SLOT(a4)
+	move.w	NVBLS.w, d0
+	subq.w	#1, d0
+	bmi.s	.no_vbl
+	move.l	VBLQUEUE.w, a0
+.find_vbl:
+	tst.l	(a0)
+	beq.s	.got_vbl
+	addq.l	#4, a0
+	dbra	d0, .find_vbl
+	bra.s	.no_vbl
+.got_vbl:
+	move.l	a0, ST_VBL_SLOT(a4)
+	bsr	split_start
+	lea	rez_vbl(pc), a1
+	move.l	a1, (a0)
+.no_vbl:
+
 .frame:
 	move.w	ST_BACK(a4), d0
 	move.w	VIDEO_FRAME_ADDR, ST_PENDING(a4)
@@ -327,7 +377,9 @@ userfw:
 	move.l	ST_SCREENS(a4,d0.w), d0
 	bsr	set_screen
 	bsr	wait_vbl
-	move.b	VIDEO_REZ_ADDR+1, SHIFTER_REZ.w
+	lea	video_rez(pc), a0
+	move.w	VIDEO_REZ_ADDR, (a0)
+	bsr	rez_vbl
 	lea	VIDEO_PALETTE_ADDR, a0
 	movem.l	(a0), d0-d7
 	movem.l	d0-d7, PALETTE_REGS.w
@@ -403,6 +455,7 @@ userfw:
 .leave:
 	; Back to the desktop: no more sound, TOS's keyboard vectors and key
 	; click, rate, screen and palette, free the block.
+	bsr	split_stop
 	bsr	ym_stop
 	move.l	ST_KBDV(a4), a0
 	move.w	sr, -(sp)
@@ -436,6 +489,7 @@ userfw:
 ; reset the ST through the reset vector; it boots into the menu at the
 ; desktop's rate. The block is not freed, the reset takes everything.
 rp_restarted:
+	bsr	split_stop
 	bsr	ym_stop			; the window holds no samples meanwhile
 	moveq	#0, d7			; VBLs the cartridge has been back
 .wait_back:
@@ -455,6 +509,130 @@ rp_restarted:
 .not_back:
 	moveq	#0, d7
 	bra.s	.wait_back
+
+; Take Timer B, and lower TOS's ACIA handler and Timer C to interrupt
+; level 5 (see the top). Keeps a0. Destroys d0, a1.
+split_start:
+	move.w	sr, -(sp)
+	move.w	#$2700, sr
+	clr.b	MFP_TBCR.w
+	move.l	TIMERB_VECTOR.w, ST_OLD_TIMERB(a4)
+	move.b	MFP_IERA.w, ST_OLD_IERA(a4)
+	move.b	MFP_IMRA.w, ST_OLD_IMRA(a4)
+	lea	split_timerb(pc), a1
+	move.l	a1, TIMERB_VECTOR.w
+	lea	old_timerc(pc), a1
+	move.l	TIMERC_VECTOR.w, (a1)
+	lea	timerc_level5(pc), a1
+	move.l	a1, TIMERC_VECTOR.w
+	lea	old_acia(pc), a1
+	move.l	ACIA_VECTOR.w, (a1)
+	lea	acia_level5(pc), a1
+	move.l	a1, ACIA_VECTOR.w
+	bset	#0, MFP_IERA.w
+	bset	#0, MFP_IMRA.w
+	lea	split_on(pc), a1
+	st	(a1)
+	move.w	(sp)+, sr
+	rts
+
+; Take the routine out of the VBL queue and give Timer B, Timer C and the
+; ACIA back to TOS. Destroys d0, a0.
+split_stop:
+	move.l	ST_VBL_SLOT(a4), d0
+	beq.s	.done
+	clr.l	ST_VBL_SLOT(a4)
+	move.l	d0, a0
+	clr.l	(a0)
+	move.w	sr, -(sp)
+	move.w	#$2700, sr
+	lea	split_on(pc), a0
+	sf	(a0)
+	clr.b	MFP_TBCR.w
+	bclr	#0, MFP_IERA.w
+	bclr	#0, MFP_IMRA.w
+	move.b	#$fe, MFP_IPRA.w
+	move.b	ST_OLD_IERA(a4), d0
+	and.b	#1, d0
+	or.b	d0, MFP_IERA.w
+	move.b	ST_OLD_IMRA(a4), d0
+	and.b	#1, d0
+	or.b	d0, MFP_IMRA.w
+	move.l	ST_OLD_TIMERB(a4), TIMERB_VECTOR.w
+	move.l	old_timerc(pc), TIMERC_VECTOR.w
+	move.l	old_acia(pc), ACIA_VECTOR.w
+	move.w	(sp)+, sr
+.done:
+	rts
+
+; From the VBL queue, and from the main loop right after a VBL when it has
+; read the frame's resolution: the resolution the frame starts with, and
+; Timer B armed for a line before the change to medium. Destroys d0, a0.
+rez_vbl:
+	move.w	video_rez(pc), d0
+	move.b	d0, SHIFTER_REZ.w
+	lea	split_on(pc), a0
+	tst.b	(a0)
+	beq.s	.done
+	clr.b	MFP_TBCR.w
+	lsr.w	#8, d0
+	beq.s	.done
+	add.w	#ST_TOP_LINES-1, d0
+	move.b	d0, MFP_TBDR.w
+	move.b	#8, MFP_TBCR.w		; event count mode
+.done:
+	rts
+
+; Timer B, a line before the change to medium. Wait for the end of the
+; last line in low resolution, where the video counter stands still at the
+; next line's address, and change in the border to the right. (A change
+; after the next line has started leaves the Shifter one word off, and the
+; text in another colour.) The screens start on 256-byte boundaries, so the
+; counter's low byte is enough. If the counter never gets there, the frame
+; stays in low resolution.
+split_timerb:
+	movem.l	d0-d1/a0, -(sp)
+	clr.b	MFP_TBCR.w
+	moveq	#0, d1
+	move.b	video_rez(pc), d1	; its high byte: the first medium line
+	addq.w	#ST_TOP_LINES, d1
+	mulu	#VIDEO_LINE_BYTES, d1
+	lea	VIDEO_COUNT_LOW.w, a0
+	moveq	#SPLIT_WAIT_LOOPS, d0
+.wait:
+	cmp.b	(a0), d1
+	dbeq	d0, .wait
+	bne.s	.missed
+	rept SPLIT_HOLD_NOPS		; the line's last pixels are still to come
+	nop
+	endr
+	move.b	#1, SHIFTER_REZ.w
+.missed:
+	movem.l	(sp)+, d0-d1/a0
+	move.b	#$fe, MFP_ISRA.w	; Timer B's in-service bit off
+	rte
+
+; TOS's Timer C (200 Hz) and ACIA handlers run at interrupt level 6
+; throughout, the clock's every fourth tick for long; at level 5 Timer B,
+; above both in the MFP's order, interrupts them, while their in-service
+; bits keep them from being entered again.
+timerc_level5:
+	move.w	#$2500, sr
+	move.l	old_timerc(pc), -(sp)
+	rts
+acia_level5:
+	move.w	#$2500, sr
+	move.l	old_acia(pc), -(sp)
+	rts
+old_timerc:
+	dc.l	0
+old_acia:
+	dc.l	0
+video_rez:
+	dc.w	0			; VIDEO_REZ_ADDR of the frame shown
+split_on:
+	dc.b	0			; not 0 = Timer B is ours
+	even
 
 ; Stop the sample player, give TOS its Timer A vector back and silence
 ; the YM2149. Destroys d0-d2, a0-a2.

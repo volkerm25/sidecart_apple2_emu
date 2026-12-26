@@ -41,7 +41,16 @@ enum {
 static const uint8_t greyOf[16] = {0, 1, 1, 2, 1, 2, 2, 2,
                                    1, 2, 2, 2, 2, 3, 2, 3};
 static const uint16_t greyPalette[4] = {0x000, 0x333, 0x555, 0x777};
+// The REZ word as published: the resolution, and the line where medium
+// starts (see a2screen.h).
 static uint16_t publishedRez;
+
+// The ST palette entry of each of the Apple's colours: white and violet
+// change places, so that in a frame of both resolutions the medium lines'
+// colour 3 is white with the low lines' palette.
+static uint8_t stEntry(unsigned colour) {
+  return (uint8_t)(colour == 3 ? 15 : colour == 15 ? 3 : colour);
+}
 
 // The Apple's 16 lo-res colours as ST palette words ($0RGB, 0-7 each),
 // from the NTSC colours as most emulators show them.
@@ -253,18 +262,6 @@ static void midText80(volatile uint16_t *out, const uint8_t *aux,
   midBlack(&m, 40);
 }
 
-// Double hi-res in medium resolution: the 560 dots in white and black.
-static void midDhires(volatile uint16_t *out, const uint8_t *aux,
-                      const uint8_t *src) {
-  MidLine m = {out, 0, 0, 0};
-  midBlack(&m, 40);
-  for (int col = 0; col < 40; col++) {
-    for (int i = 0; i < 7; i++) midDot(&m, ((aux[col] >> i) & 1) ? 3 : 0);
-    for (int i = 0; i < 7; i++) midDot(&m, ((src[col] >> i) & 1) ? 3 : 0);
-  }
-  midBlack(&m, 40);
-}
-
 // The low-resolution line in pixels as a medium one: each pixel twice, in
 // the grey of its colour.
 static void midFromPixels(volatile uint16_t *out) {
@@ -276,12 +273,16 @@ static void midFromPixels(volatile uint16_t *out) {
   }
 }
 
-// The palette for the resolution: the 16 colours for low, four greys for
-// medium.
+// The palette for the resolution: four greys for a frame all in medium,
+// otherwise the 16 colours.
 static void publishRez(uint16_t rez) {
   volatile uint16_t *pal = A2WINDOW_WORDS(A2WINDOW_PALETTE_OFFSET);
   for (unsigned i = 0; i < 16; i++) {
-    pal[i] = rez ? (i < 4 ? greyPalette[i] : 0) : palette[i];
+    if (rez == A2SCREEN_REZ_MEDIUM) {
+      pal[i] = i < 4 ? greyPalette[i] : 0;
+    } else {
+      pal[stEntry(i)] = palette[i];
+    }
   }
   A2WINDOW_WORDS(A2WINDOW_REZ_OFFSET)[0] = rez;
   publishedRez = rez;
@@ -306,8 +307,9 @@ static void packLine(volatile uint16_t *out) {
 
 void a2screen_init(void) {
   for (unsigned c = 0; c < 16; c++) {
-    planeBits[c] = (c & 1u) | ((c & 2u) << 7) | ((c & 4u) << 14) |
-                   ((c & 8u) << 21);
+    unsigned e = stEntry(c);
+    planeBits[c] = (e & 1u) | ((e & 2u) << 7) | ((e & 4u) << 14) |
+                   ((e & 8u) << 21);
   }
   memset(pixels, BLACK, sizeof(pixels));
   volatile uint16_t *screen = A2WINDOW_WORDS(A2WINDOW_SCREEN_OFFSET);
@@ -340,10 +342,13 @@ int a2screen_update(uint32_t appleFrame) {
   // Double hi-res needs 80COL and HIRES too.
   bool dhires = col80 && (video & A2MACHINE_VIDEO_DHIRES) &&
                 (video & A2MACHINE_VIDEO_HIRES);
-  // Medium resolution for 80 columns of text on screen.
-  bool textShownHere = (video & (A2MACHINE_VIDEO_TEXT |
-                                 A2MACHINE_VIDEO_MIXED)) != 0;
-  uint16_t rez = (col80 && textShownHere) ? 1 : 0;
+  // Medium resolution for 80 columns of text: the whole frame, or with a
+  // picture above them only their four rows.
+  bool allText = (video & A2MACHINE_VIDEO_TEXT) != 0;
+  bool split = col80 && !allText && (video & A2MACHINE_VIDEO_MIXED);
+  uint16_t rez = (col80 && allText) ? A2SCREEN_REZ_MEDIUM
+                 : split ? (uint16_t)(MIXED_TEXT_LINE << 8)
+                         : 0;
   if (rez != publishedRez) convertAll = true;
   // The ][+ flashes at about 2 Hz.
   bool flashOn = ((appleFrame >> 4) & 1) != 0;
@@ -370,12 +375,13 @@ int a2screen_update(uint32_t appleFrame) {
     bool withAux = kind == KIND_TEXT80 || kind == KIND_DHIRES;
     memcpy(src, ram + address, sizeof(src));
     if (withAux) memcpy(aux, auxRam + address, sizeof(aux));
-    uint32_t seed = (uint32_t)kind | ((uint32_t)rez << 8);
+    bool medium = rez == A2SCREEN_REZ_MEDIUM || (split && y >= MIXED_TEXT_LINE);
+    uint32_t seed = (uint32_t)kind | ((uint32_t)medium << 8);
     if (messageOn && y < 8) {
       memcpy(src, messageCodes, sizeof(src));
       kind = KIND_TEXT;
       withAux = false;
-      seed = KIND_TEXT | 0x20 | ((uint32_t)rez << 8);
+      seed = KIND_TEXT | 0x20 | ((uint32_t)medium << 8);
     }
     bool textKind = kind == KIND_TEXT || kind == KIND_TEXT80;
     if (textKind && flashOn && !altChar &&
@@ -394,11 +400,7 @@ int a2screen_update(uint32_t appleFrame) {
         midText80(out, aux, src, y & 7, flashOn, altChar);
         break;
       case KIND_DHIRES:
-        if (rez) {
-          midDhires(out, aux, src);
-        } else {
-          renderDhires(aux, src);
-        }
+        renderDhires(aux, src);
         break;
       case KIND_TEXT:
         renderText(src, y & 7, flashOn, altChar);
@@ -410,8 +412,8 @@ int a2screen_update(uint32_t appleFrame) {
         renderHires(src);
         break;
     }
-    if (kind != KIND_TEXT80 && !(kind == KIND_DHIRES && rez)) {
-      if (rez) {
+    if (kind != KIND_TEXT80) {
+      if (medium) {
         midFromPixels(out);
       } else {
         packLine(out);

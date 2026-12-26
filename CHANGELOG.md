@@ -9,6 +9,15 @@
   Ikari Warriors and Gremlins boot.
 - Saved states of v0.2.0 are refused: the drive's state has grown.
 - The setup menu no longer shows the network lines.
+- **Pictures above 80-column text in colour.** In the //e's mixed mode
+  the ST shows the picture in low resolution and changes to medium for the
+  four text rows (MFP Timer B, as in the CPC viewer); before, the whole
+  frame was medium and the picture black and white. Corruption's pictures
+  now show in colour.
+- An empty drive reads noise, so DOS gives an I/O error instead of waiting
+  forever: Corruption, which looks for a second drive, no longer hangs on
+  the //e.
+- The Disk II runs from RAM: less load while a `.woz` loads.
 
 ## v0.2.0 (2026-12-25) - release
 

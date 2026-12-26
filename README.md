@@ -192,9 +192,11 @@ released the button, as these games read the position only then.
 
 ### The //e's picture
 
-80 columns turn the ST to its medium resolution (640 x 200) while they are
-on screen; graphics shown together with them become four greys. Double
-hi-res stays in low resolution, in 16 colours at 140 pixels across.
+80 columns of text turn the ST to its medium resolution (640 x 200). In
+the mixed mode, a picture above four rows of 80-column text, only those
+rows are medium: the ST changes its resolution in the middle of the frame,
+and the picture above keeps its colours. Double hi-res stays in low
+resolution, in 16 colours at 280 pixels across.
 
 ### Sound
 
