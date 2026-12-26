@@ -69,6 +69,12 @@ void a2host_setPaused(bool on);
 // within 100 ms. a2host_setPaused(false) lets it go on.
 bool a2host_pause(void);
 
+// Core 0: turbo on or off. In turbo core 1 runs the Apple at up to twice
+// its speed, as far as it keeps up; the sound plays a frame's worth per
+// 1/60 s, the rest is dropped. Off at the start.
+void a2host_setTurbo(bool on);
+bool a2host_isTurbo(void);
+
 // Frames the Apple has finished since the start (core 0).
 uint32_t a2host_frames(void);
 

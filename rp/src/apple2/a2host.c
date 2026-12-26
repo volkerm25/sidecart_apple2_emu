@@ -36,6 +36,7 @@ static volatile bool paused = false;
 // Core 1: true while it stands still for paused. It clears this before it
 // reads paused, so a true here means paused was seen after the last frame.
 static volatile bool pausedNow = false;
+static volatile bool turbo = false;
 
 static const uint8_t *systemRom;
 
@@ -47,9 +48,9 @@ static void typeNextKey(void) {
   typeTail = tail + 1;
 }
 
-// Measure the frame just emulated, then wait until its time is up. A core
-// that falls more than a frame behind starts afresh instead of racing to
-// catch up.
+// Measure the frame just emulated, then wait until its time is up (in
+// turbo half of it). A core that falls more than a frame behind starts
+// afresh instead of racing to catch up.
 static void endFrame(uint32_t frameStartUs, uint32_t *nextFrameUs,
                      uint32_t *windowStartUs, uint32_t *busyUs) {
   uint32_t now = time_us_32();
@@ -68,7 +69,7 @@ static void endFrame(uint32_t frameStartUs, uint32_t *nextFrameUs,
     *busyUs = 0;
   }
   // The viewer's sample rate sets the pace (a2sound.h).
-  *nextFrameUs += A2SOUND_FRAME_US;
+  *nextFrameUs += turbo ? A2SOUND_FRAME_US / 2 : A2SOUND_FRAME_US;
   if ((int32_t)(*nextFrameUs - now) < -(int32_t)A2SOUND_FRAME_US) {
     *nextFrameUs = now;
   }
@@ -81,6 +82,7 @@ static void core1Main(void) {
   uint32_t windowStartUs = time_us_32();
   uint32_t nextFrameUs = windowStartUs;
   uint32_t busyUs = 0;
+  uint32_t nextSoundUs = windowStartUs;
   hostRunning = true;
   while (true) {
     if (powerCycleRequested) {
@@ -104,7 +106,18 @@ static void core1Main(void) {
     typeNextKey();
     uint32_t frameStartUs = time_us_32();
     a2machine_frame();
-    a2sound_frame();
+    // The viewer plays a block per 1/60 s: in turbo only the frames whose
+    // time has come send theirs, the others' sound is dropped.
+    if (!turbo) {
+      a2sound_frame();
+      nextSoundUs = frameStartUs + A2SOUND_FRAME_US;
+    } else if ((int32_t)(frameStartUs - nextSoundUs) >= 0) {
+      a2sound_frame();
+      nextSoundUs += A2SOUND_FRAME_US;
+      if ((int32_t)(frameStartUs - nextSoundUs) >= 0) {
+        nextSoundUs = frameStartUs + A2SOUND_FRAME_US;
+      }
+    }
     endFrame(frameStartUs, &nextFrameUs, &windowStartUs, &busyUs);
   }
 }
@@ -164,6 +177,10 @@ bool a2host_pause(void) {
   }
   return true;
 }
+
+void a2host_setTurbo(bool on) { turbo = on; }
+
+bool a2host_isTurbo(void) { return turbo; }
 
 uint32_t a2host_frames(void) { return frameCount; }
 

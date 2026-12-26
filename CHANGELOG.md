@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Turbo:** **T** in the F10 menu runs the Apple at up to twice its
+  speed, as far as the RP keeps up, for loading and for text adventures
+  that load from the disk all the time.
+- The disk menu names `.woz` among the images it looks for.
+
 ## v0.3.0 (2026-12-26) - release
 
 - **`.woz` disk images** (WOZ 1 and 2, 5.25" only, read only). The drive

@@ -136,6 +136,7 @@ drive's head is.
 | **Space** | Insert the disk without that (the next disk of a game) |
 | **E** | Empty the drive |
 | **R** | Press the Apple's RESET key |
+| **T** | Turbo on or off: the Apple runs at up to twice its speed |
 | **Q** | Leave the Apple and return to the desktop |
 | **F10** or **Esc** | Close the menu |
 
@@ -143,6 +144,13 @@ The Apple pauses, and is silent, while the menu is open. The disk
 controller appears in slot 6 with the first disk you insert, so the
 Apple starts at the BASIC prompt instead of waiting for an empty drive,
 as a real one would.
+
+The turbo shortens loading, and the waits in text adventures that load
+from the disk all the time. The Apple runs as fast as the RP keeps up, up
+to twice its speed; how much faster depends on the game (the menu's load
+figure: at 70 % about 1.4 times). Games and the key repeat run faster too,
+and the sound is choppy. The title line shows TURBO while it is on; it
+stays on until you press **T** again or restart the app.
 
 ### Saving and loading a game
 

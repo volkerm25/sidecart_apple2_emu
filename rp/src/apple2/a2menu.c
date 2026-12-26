@@ -36,6 +36,7 @@
 #define SC_Q 0x10
 #define SC_E 0x12
 #define SC_R 0x13
+#define SC_T 0x14
 #define SC_RETURN 0x1C
 #define SC_SPACE 0x39
 #define SC_UP 0x48
@@ -120,8 +121,9 @@ static void render(void) {
   if (text == NULL) return;
   const char *rows[ROWS];
   const char *disk = a2drive_name();
-  snprintf(text[0], COLS + 1, "APPLE %s - DISKS IN " A2DRIVE_FOLDER,
-           a2roms_model() == A2MACHINE_IIE ? "//E" : "][+");
+  snprintf(text[0], COLS + 1, "APPLE %s - DISKS IN " A2DRIVE_FOLDER "%s",
+           a2roms_model() == A2MACHINE_IIE ? "//E" : "][+",
+           a2host_isTurbo() ? " TURBO" : "");
   snprintf(text[1], COLS + 1, "DRIVE 1: %.31s", disk[0] ? disk : "EMPTY");
   // How the emulation ran before the menu paused it: frames per second,
   // core 1's load and its longest frame, and where the drive's head is.
@@ -140,7 +142,7 @@ static void render(void) {
   if (!a2disk_available()) {
     snprintf(text[LIST_FIRST_ROW], COLS + 1, " NO DISK II: DISK2.ROM MISSING");
   } else if (fileCount == 0) {
-    snprintf(text[LIST_FIRST_ROW], COLS + 1, " NO .DSK, .DO, .PO OR .NIB FILES");
+    snprintf(text[LIST_FIRST_ROW], COLS + 1, " NO .DSK, .DO, .PO, .NIB OR .WOZ FILES");
   }
   for (int i = 0; i < LIST_ROWS && pageStart + i < fileCount; i++) {
     snprintf(text[LIST_FIRST_ROW + i], COLS + 1, " %.38s",
@@ -152,8 +154,8 @@ static void render(void) {
              (fileCount + LIST_ROWS - 1) / LIST_ROWS);
   }
   snprintf(text[21], COLS + 1, "%s", message);
-  snprintf(text[22], COLS + 1, "RETURN BOOT  SPACE INSERT  F10/ESC BACK");
-  snprintf(text[23], COLS + 1, "E EJECT R RESET Q DESKTOP F7/F8 STATE");
+  snprintf(text[22], COLS + 1, "RETURN BOOT  SPACE INSERT  F7/F8 STATE");
+  snprintf(text[23], COLS + 1, "E EJECT R RESET T TURBO Q DESK ESC BACK");
   for (int i = 0; i < ROWS; i++) rows[i] = text[i];
   int invertRow =
       (fileCount > 0) ? LIST_FIRST_ROW + (selected - pageStart) : -1;
@@ -299,6 +301,11 @@ static void handleKey(uint8_t scancode) {
       a2host_reset();
       closeMenu();
       return;
+    case SC_T:
+      a2host_setTurbo(!a2host_isTurbo());
+      snprintf(message, sizeof(message), "%s",
+               a2host_isTurbo() ? "TURBO ON: UP TO DOUBLE SPEED" : "TURBO OFF");
+      break;
     case SC_Q:
       a2input_requestQuit();
       closeMenu();
