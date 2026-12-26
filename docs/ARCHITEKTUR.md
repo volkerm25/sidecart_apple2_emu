@@ -176,7 +176,8 @@ P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei stat
   einer Pause nur die letzten 64). MC3470 wie in der WOZ-Referenz: 4-Bit-Fenster,
   bei vier 0-Bits Rauschen (~30 % Einsen); `$C08D` bei Q7 low löscht den Latch
   (Bit-Slip-Prüfung von Ikari Warriors). Der Spurpuffer wächst auf die längste
-  Spur des Images. Gerät: Ghostbusters 59 fps, Last 97 %, schlechtester Frame 154 %.
+  Spur des Images. Gerät: Ghostbusters 59 fps, Last 97 %, schlechtester Frame 154 %;
+  mit `a2disk_io` im RAM und einer Bit-Schleife ohne Neuladen je Bit 60 fps, 87 %, 137 %.
 - Cartridge-Code 3.916 Byte; nach dem Heap ~5,3 KB statisches RAM frei.
 
 ## 2e. Phase 4: .nib und Ton (erledigt 2026-12-23, auf dem Gerät getestet)

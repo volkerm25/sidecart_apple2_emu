@@ -24,6 +24,14 @@
 // After a pause, shifting in the last bits is enough to know the latch.
 #define BITS_AFTER_PAUSE 64
 
+// The controller's accesses run from RAM: in flash, core 1 shares the
+// cache with core 0, which loads the next track at the same time.
+#ifdef A2_HOST_TEST
+#define A2DISK_IN_RAM
+#else
+#define A2DISK_IN_RAM __attribute__((section(".time_critical.a2disk")))
+#endif
+
 #define GAP1 320  // before sector 0
 #define GAP2 6    // between address and data field
 #define GAP3 27   // after the data field
@@ -83,13 +91,13 @@ bool a2disk_present(void) { return plugged && slotRom != NULL; }
 
 uint8_t a2disk_slotRom(uint8_t offset) { return slotRom[offset]; }
 
-static void publishWantedTrack(void) {
+static A2DISK_IN_RAM void publishWantedTrack(void) {
   wantedHalfTrack = (inserted && !drive2) ? halfTrack : -1;
 }
 
 // A phase turned on pulls the head to the nearest half track that phase
 // holds: half track h sits under phase h mod 4.
-static void stepper(uint8_t phase, bool on) {
+static A2DISK_IN_RAM void stepper(uint8_t phase, bool on) {
   if (on) {
     phases |= (uint8_t)(1u << phase);
     int delta = (phase - halfTrack) & 3;
@@ -106,13 +114,13 @@ static void stepper(uint8_t phase, bool on) {
 
 // The MC3470's noise where the disk has no flux changes: about three
 // bits in ten are 1, as the WOZ reference suggests.
-static uint8_t noiseBit(void) {
+static A2DISK_IN_RAM uint8_t noiseBit(void) {
   noise = (uint16_t)((noise >> 1) ^ (-(noise & 1u) & 0xB400u));
   return (noise & 0xFF) < 77;
 }
 
 // The track under the head as a bit stream, or NULL.
-static const uint8_t *bitTrack(uint32_t *bits) {
+static A2DISK_IN_RAM const uint8_t *bitTrack(uint32_t *bits) {
   const uint8_t *track = trackData;
   *bits = trackBits;
   if (*bits == 0 || drive2 || !inserted || loadedHalfTrack != halfTrack) {
@@ -124,48 +132,79 @@ static const uint8_t *bitTrack(uint32_t *bits) {
 // The bits that passed under the head up to cycle. In read mode (Q6 and Q7
 // low) they go through the sequencer into the latch; otherwise they only
 // pass.
-static void advanceBits(uint32_t cycle, const uint8_t *data, uint32_t bits) {
-  uint32_t delta = cycle - lastCycle;
+static A2DISK_IN_RAM void advanceBits(uint32_t cycle, const uint8_t *data,
+                                      uint32_t bits) {
+  uint32_t scaled = cycle - lastCycle;
   lastCycle = cycle;
-  if (delta > (1u << 20)) delta = 1u << 20;  // keeps the product in range
-  uint32_t scaled = delta * BITS_PER_LINE + cycleRest;
-  uint32_t count = scaled / CYCLES_PER_LINE;
-  cycleRest = scaled % CYCLES_PER_LINE;
-  if (bitPos >= bits) bitPos %= bits;  // another track, maybe shorter
+  if (scaled > (1u << 20)) scaled = 1u << 20;  // keeps the product in range
+  scaled = scaled * BITS_PER_LINE + cycleRest;
+  uint32_t count = 0;
+  if (scaled < CYCLES_PER_LINE * 8) {
+    // The usual case, a few cycles since the last access: no division.
+    while (scaled >= CYCLES_PER_LINE) {
+      scaled -= CYCLES_PER_LINE;
+      count++;
+    }
+  } else {
+    count = scaled / CYCLES_PER_LINE;
+    scaled -= count * CYCLES_PER_LINE;
+  }
+  cycleRest = scaled;
+  if (count == 0) return;
+  uint32_t pos = bitPos;
+  if (pos >= bits) pos %= bits;  // another track, maybe shorter
   bool shift = !q6 && !q7;
   if (count > BITS_AFTER_PAUSE || !shift) {
     uint32_t skip = shift ? count - BITS_AFTER_PAUSE : count;
-    bitPos = (bitPos + skip) % bits;
+    pos += skip;
+    if (pos >= bits) pos %= bits;
     count -= skip;
   }
   uint8_t l = latch;
-  while (count-- > 0) {
-    uint8_t b = (uint8_t)((data[bitPos >> 3] >> (7 - (bitPos & 7))) & 1);
-    if (++bitPos == bits) bitPos = 0;
-    // The drive's amplifier, as the WOZ reference has it: the bit a cell
-    // late, and noise once four cells in a row had no flux change.
-    headWindow = (uint8_t)(((headWindow << 1) | b) & 0x0F);
-    b = headWindow != 0 ? (uint8_t)((headWindow >> 1) & 1) : noiseBit();
-    if (!(l & 0x80)) {
-      l = (uint8_t)((l << 1) | b);
-    } else if (oneWaiting) {
-      // The byte stayed for the bit cell of the 1 after it.
-      l = (uint8_t)(2 | b);
-      oneWaiting = false;
-    } else if (b) {
-      oneWaiting = true;
+  uint8_t window = headWindow;
+  bool waiting = oneWaiting;
+  while (count > 0) {
+    // Up to the end of the track, the bits of one byte at a time.
+    uint32_t run = bits - pos;
+    if (run > count) run = count;
+    count -= run;
+    const uint8_t *p = data + (pos >> 3);
+    uint32_t avail = 8 - (pos & 7);
+    uint32_t cur = (uint32_t)*p++ << (24 + (pos & 7));  // next bit: bit 31
+    pos += run;
+    if (pos == bits) pos = 0;
+    while (run-- > 0) {
+      if (avail == 0) {
+        cur = (uint32_t)*p++ << 24;
+        avail = 8;
+      }
+      uint8_t b = (uint8_t)(cur >> 31);
+      cur <<= 1;
+      avail--;
+      // The drive's amplifier, as the WOZ reference has it: the bit a cell
+      // late, and noise once four cells in a row had no flux change.
+      window = (uint8_t)(((window << 1) | b) & 0x0F);
+      b = window != 0 ? (uint8_t)((window >> 1) & 1) : noiseBit();
+      if (!(l & 0x80)) {
+        l = (uint8_t)((l << 1) | b);
+      } else if (waiting) {
+        // The byte stayed for the bit cell of the 1 after it.
+        l = (uint8_t)(2 | b);
+        waiting = false;
+      } else {
+        waiting = b;
+      }
     }
   }
+  bitPos = pos;
   latch = l;
+  headWindow = window;
+  oneWaiting = waiting;
 }
 
-static uint8_t readData(uint32_t cycle) {
-  uint32_t bits;
-  const uint8_t *stream = bitTrack(&bits);
-  if (stream != NULL) {
-    advanceBits(cycle, stream, bits);
-    return latch;
-  }
+// stream: the bit stream under the head, already advanced, or NULL.
+static A2DISK_IN_RAM uint8_t readData(uint32_t cycle, const uint8_t *stream) {
+  if (stream != NULL) return latch;
   const uint8_t *track = trackData;
   bool noTrack = drive2 || !inserted || loadedHalfTrack != halfTrack ||
                  track == NULL;
@@ -176,7 +215,8 @@ static uint8_t readData(uint32_t cycle) {
   return latch;
 }
 
-uint8_t a2disk_io(uint8_t n, bool read, uint8_t bus, uint32_t cycle) {
+A2DISK_IN_RAM uint8_t a2disk_io(uint8_t n, bool read, uint8_t bus,
+                                uint32_t cycle) {
   // A bit stream: the bits up to now in the mode they came in.
   uint32_t bits;
   const uint8_t *stream = bitTrack(&bits);
@@ -221,7 +261,7 @@ uint8_t a2disk_io(uint8_t n, bool read, uint8_t bus, uint32_t cycle) {
   }
   if (!read || (n & 1) || q7) return bus;  // writing is not emulated
   if (q6) return 0x80;                      // write protected
-  return readData(cycle);
+  return readData(cycle, stream);
 }
 
 void a2disk_insert(bool in) {
