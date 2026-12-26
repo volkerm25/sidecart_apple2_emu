@@ -119,13 +119,21 @@ static A2DISK_IN_RAM uint8_t noiseBit(void) {
   return (noise & 0xFF) < 77;
 }
 
+// A drive without a disk: no flux changes, so the amplifier reads noise.
+// Programs that look for a second drive rely on that: an empty or missing
+// drive gives them bytes without an address field, and an I/O error.
+#define EMPTY_TRACK_BYTES 32
+static uint8_t emptyTrack[EMPTY_TRACK_BYTES];  // in RAM, as the loop is
+
 // The track under the head as a bit stream, or NULL.
 static A2DISK_IN_RAM const uint8_t *bitTrack(uint32_t *bits) {
+  if (drive2 || !inserted) {
+    *bits = EMPTY_TRACK_BYTES * 8;
+    return emptyTrack;
+  }
   const uint8_t *track = trackData;
   *bits = trackBits;
-  if (*bits == 0 || drive2 || !inserted || loadedHalfTrack != halfTrack) {
-    return NULL;
-  }
+  if (*bits == 0 || loadedHalfTrack != halfTrack) return NULL;
   return track;
 }
 
@@ -206,8 +214,8 @@ static A2DISK_IN_RAM void advanceBits(uint32_t cycle, const uint8_t *data,
 static A2DISK_IN_RAM uint8_t readData(uint32_t cycle, const uint8_t *stream) {
   if (stream != NULL) return latch;
   const uint8_t *track = trackData;
-  bool noTrack = drive2 || !inserted || loadedHalfTrack != halfTrack ||
-                 track == NULL;
+  // The track is still on its way from the card.
+  bool noTrack = loadedHalfTrack != halfTrack || track == NULL;
   uint32_t nibble = cycle >> CYCLES_PER_NIBBLE_SHIFT;
   if (nibble == lastNibble) return latch & 0x7F;  // the next not yet in
   lastNibble = nibble;

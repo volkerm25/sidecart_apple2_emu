@@ -19,7 +19,9 @@
  * right until bit 7 is set, the byte stays until the next 1 bit has passed,
  * and four 0 bits in a row read as noise, as from the drive's
  * amplifier. The bits are shifted in when the program reads, for the time
- * since its last read, so a drive nobody reads costs nothing.
+ * since its last read, so a drive nobody reads costs nothing. An empty
+ * drive (drive 2 is always empty) reads only noise, so a program that looks
+ * for a disk there gets an I/O error instead of waiting forever.
  *
  * The slot ROM at $C600-$C6FF is Apple's P5 boot ROM (341-0027), which
  * comes from the SD card like the other ROMs; without it slot 6 is empty.
