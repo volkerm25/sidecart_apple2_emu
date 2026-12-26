@@ -170,6 +170,13 @@ P5-ROM als C-Array**, darf nie eingebunden werden. `mem.h` auch nicht (zwei stat
   – Richtung bis danach halten, sonst gilt die Mitte als Anschlag.
 - Noch nicht: `.nib` und `.woz` (Bitstrom, Kopierschutz), Schreiben, Laufwerk 2,
   letzte Diskette merken.
+- Nachtrag `.woz` (nach v0.2.0): `a2woz.c` liest WOZ1/WOZ2 (INFO, TMAP, TRKS)
+  über einen Lese-Callback; a2disk kennt Halbspuren und einen Bitstrom-Modus,
+  der lazy bei jedem Controller-Zugriff 16 Bit je 65 Takte nachschiebt (nach
+  einer Pause nur die letzten 64). MC3470 wie in der WOZ-Referenz: 4-Bit-Fenster,
+  bei vier 0-Bits Rauschen (~30 % Einsen); `$C08D` bei Q7 low löscht den Latch
+  (Bit-Slip-Prüfung von Ikari Warriors). Der Spurpuffer wächst auf die längste
+  Spur des Images. Gerät: Ghostbusters 59 fps, Last 97 %, schlechtester Frame 154 %.
 - Cartridge-Code 3.916 Byte; nach dem Heap ~5,3 KB statisches RAM frei.
 
 ## 2e. Phase 4: .nib und Ton (erledigt 2026-12-23, auf dem Gerät getestet)

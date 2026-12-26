@@ -19,7 +19,7 @@
  * 32 KB whose last 16 KB are $C000-$FFFF; a ROM with the //e's ID byte
  * ($06 at $FBB3) runs a //e;
  * char.rom the 2 KB video ROM (the //e's: 4 KB), p5.rom the Disk II's 256-byte boot ROM, disk
- * a 140 KB .dsk/.do (DOS order) or .po (ProDOS order), or a .nib. Apple's
+ * a 140 KB .dsk/.do (DOS order) or .po (ProDOS order), a .nib or a .woz. Apple's
  * ROMs are not part of this repository.
  *
  * A2TEST_TYPE_AT=n: start typing text n frames into the run.
@@ -37,31 +37,57 @@
 #include "a2screen.h"
 #include "a2sound.h"
 #include "a2window.h"
+#include "a2woz.h"
 
 static uint8_t rom[A2MACHINE_IIE_ROM_SIZE];
 static uint8_t charRom[0x1000];
 static uint8_t p5Rom[A2DISK_SLOT_ROM_BYTES];
-static uint8_t image[A2DISK_TRACKS * A2DISK_TRACK_NIBBLES];  // .nib's size
+#define IMAGE_MAX 0x100000  // a .woz's size, at most
+static uint8_t image[IMAGE_MAX];
+static uint32_t imageSize;
 static bool imageProdos;
 static bool imageNib;
-static uint8_t trackNibbles[A2DISK_TRACK_NIBBLES];
+static bool imageWoz;
+static A2Woz woz;
+static uint8_t trackBuffer[0x4000];
+static uint32_t trackBits;
+static int loadedData = -1;  // as in a2drive.c
 
-// What a2drive.c does on the device: the track the head is on, from the
-// image into nibbles.
+static const uint8_t *imageData = image;  // what readImage reads
+
+static bool readImage(uint32_t offset, void *data, uint32_t size) {
+  if (offset > imageSize || size > imageSize - offset) return false;
+  memcpy(data, imageData + offset, size);
+  return true;
+}
+
+// What a2drive.c does on the device: the track under the head, from the
+// image into nibbles or bits.
 static void serveTrack(void) {
-  int track = a2disk_wantedTrack();
-  if (track < 0 || track == a2disk_loadedTrack()) return;
-  a2disk_setTrack(-1, NULL);
-  if (imageNib) {
-    a2disk_setTrack(track, image + track * A2DISK_TRACK_NIBBLES);
-    return;
+  int half = a2disk_wantedHalfTrack();
+  if (half < 0 || half == a2disk_loadedHalfTrack()) return;
+  int track = imageWoz ? a2woz_trackAt(&woz, half) : half / 2;
+  if (track != loadedData) {
+    a2disk_setTrack(-1, NULL, 0);
+    loadedData = -1;
+    trackBits = 0;
+    if (imageWoz) {
+      trackBits = a2woz_load(&woz, readImage, (uint8_t)track, trackBuffer,
+                             sizeof(trackBuffer));
+      if (trackBits == 0) return;
+    } else if (imageNib) {
+      memcpy(trackBuffer, image + track * A2DISK_TRACK_NIBBLES,
+             A2DISK_TRACK_NIBBLES);
+    } else {
+      for (int p = 0; p < A2DISK_SECTORS; p++) {
+        int s = a2disk_imageSector(p, imageProdos);
+        a2disk_nibblizeSector(trackBuffer, track, p,
+                              image + (track * A2DISK_SECTORS + s) * 256);
+      }
+    }
+    loadedData = track;
   }
-  for (int p = 0; p < A2DISK_SECTORS; p++) {
-    int s = a2disk_imageSector(p, imageProdos);
-    a2disk_nibblizeSector(trackNibbles, track, p,
-                          image + (track * A2DISK_SECTORS + s) * 256);
-  }
-  a2disk_setTrack(track, trackNibbles);
+  a2disk_setTrack(half, trackBuffer, trackBits);
 }
 
 // The cartridge window, as a2window.h expects it for the host test.
@@ -319,14 +345,19 @@ static int check(const char *what, bool ok) {
 // The disk test: a 140 KB image with a pattern, its track 17 read back
 // through the controller as DOS's RWTS reads it (latch polled every 7
 // cycles, fields found by their marks, 6-and-2 decoded by a table built
-// here), every sector compared.
+// here), every sector compared. Then the same as a WOZ 2 image made here,
+// with 10-bit sync bytes in the gaps, which the latch has to find its
+// way into from wherever on the track reading starts.
 static uint32_t diskCycle;
 
 static uint8_t nextNibble(void) {
   for (int i = 0; i < 1000; i++) {
     diskCycle += 7;
     uint8_t v = a2disk_io(0xC, true, 0, diskCycle);
-    if (v & 0x80) return v;
+    if (v & 0x80) {
+      diskCycle += 9;  // what RWTS does with it before the next read
+      return v;
+    }
   }
   return 0;
 }
@@ -346,7 +377,59 @@ static uint8_t read44(void) {
   return (uint8_t)(((a << 1) | 1) & b);
 }
 
-static int diskTestRun(void) {
+// The pattern image as a WOZ 2 at out: each track nibblized, each nibble
+// 8 bits and the gaps' FF 10 bits. Returns the file's size.
+#define WOZ_TEST_BLOCKS 14
+static uint32_t makeWoz(uint8_t *out) {
+  static const int gap1 = 320, address = 14, gap2 = 6, data = 349, gap3 = 27;
+  const int sector = address + gap2 + data + gap3;
+  const uint32_t trks = 256, first = 3;  // TRKS data, the first track block
+  uint32_t size = first * 512 + A2DISK_TRACKS * WOZ_TEST_BLOCKS * 512;
+  memset(out, 0, size);
+  memcpy(out, "WOZ2\xFF\x0A\x0D\x0A", 8);
+  memcpy(out + 12, "INFO", 4);
+  out[16] = 60;
+  out[20] = 2;  // INFO version
+  out[21] = 1;  // 5.25"
+  out[20 + 44] = WOZ_TEST_BLOCKS;
+  memcpy(out + 80, "TMAP", 4);
+  out[84] = 160;
+  for (int q = 0; q < 160; q++) {
+    int t = (q + 1) / 4;
+    out[88 + q] = (uint8_t)(t < A2DISK_TRACKS ? t : 0xFF);
+  }
+  memcpy(out + trks - 8, "TRKS", 4);
+  uint32_t trksSize = size - trks;
+  for (int i = 0; i < 4; i++) out[trks - 4 + i] = (uint8_t)(trksSize >> (8 * i));
+  uint8_t nibbles[A2DISK_TRACK_NIBBLES];
+  for (int t = 0; t < A2DISK_TRACKS; t++) {
+    for (int p = 0; p < A2DISK_SECTORS; p++) {
+      a2disk_nibblizeSector(nibbles, t, p,
+                            image + (t * A2DISK_SECTORS +
+                                     a2disk_imageSector(p, false)) * 256);
+    }
+    uint8_t *bits = out + (first + t * WOZ_TEST_BLOCKS) * 512;
+    uint32_t n = 0;
+    for (int i = 0; i < A2DISK_TRACK_NIBBLES; i++) {
+      int o = (i - gap1) % sector;
+      bool gap = i < gap1 || (o >= address && o < address + gap2) ||
+                 o >= address + gap2 + data;
+      for (int b = 7; b >= 0; b--, n++) {
+        if ((nibbles[i] >> b) & 1) bits[n >> 3] |= (uint8_t)(0x80 >> (n & 7));
+      }
+      if (gap) n += 2;  // the sync byte's two 0 bits
+    }
+    uint8_t *trk = out + trks + t * 8;
+    uint16_t block = (uint16_t)(first + t * WOZ_TEST_BLOCKS);
+    trk[0] = (uint8_t)block;
+    trk[1] = (uint8_t)(block >> 8);
+    trk[2] = WOZ_TEST_BLOCKS;
+    for (int i = 0; i < 4; i++) trk[4 + i] = (uint8_t)(n >> (8 * i));
+  }
+  return size;
+}
+
+static int diskTestRun(bool asWoz) {
   static const uint8_t table[64] = {
       0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6, 0xA7, 0xAB, 0xAC,
       0xAD, 0xAE, 0xAF, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xB9, 0xBA,
@@ -361,6 +444,18 @@ static int diskTestRun(void) {
     image[i] = (uint8_t)(i * 7 + (i >> 8) * 13 + (i >> 12));
   }
   imageProdos = false;
+  imageNib = false;
+  imageWoz = asWoz;
+  imageData = image;
+  loadedData = -1;
+  const char *kind = asWoz ? ".woz: " : ".dsk: ";
+  if (asWoz) {
+    imageData = image + 0x30000;
+    imageSize = makeWoz(image + 0x30000);
+    const char *error = a2woz_open(&woz, readImage, imageSize);
+    if (error != NULL) printf("%s\n", error);
+    if (check(".woz: header read", error == NULL)) return 1;
+  }
   memset(p5Rom, 0x60, sizeof(p5Rom));
   a2disk_init(p5Rom);
   a2disk_insert(true);
@@ -377,6 +472,7 @@ static int diskTestRun(void) {
   a2disk_io(0x9, true, 0, 0);  // motor on
   a2disk_io(0xE, true, 0, 0);  // Q7 low: read
   serveTrack();
+  diskCycle = 12345;  // somewhere in the track
   bool seen[16] = {false};
   int good = 0;
   for (int n = 0; n < 32 && good < 16; n++) {
@@ -404,9 +500,14 @@ static int diskTestRun(void) {
     if (!seen[sec]) good++;
     seen[sec] = true;
   }
-  failed += check("16 sectors of track 17 read back", good == 16);
-  a2disk_io(0xD, true, 0, 0);  // Q6 high
-  failed += check("write protected", a2disk_io(0xE, true, 0, 0) == 0x80);
+  char label[64];
+  snprintf(label, sizeof(label), "%s16 sectors of track 17 read back", kind);
+  failed += check(label, good == 16);
+  a2disk_io(0xD, true, 0, diskCycle);  // Q6 high
+  failed += check("write protected",
+                  a2disk_io(0xE, true, 0, diskCycle) == 0x80);
+  imageWoz = false;
+  imageData = image;
   return failed;
 }
 
@@ -465,7 +566,8 @@ static int selfTestRun(void) {
   failed += check("speaker clicks", a2machine_speakerClicks() == 3);
   failed += check("text mode", a2machine_videoMode() == A2MACHINE_VIDEO_TEXT);
   failed += check("state saved and loaded", stateRoundTrip(30));
-  failed += diskTestRun();
+  failed += diskTestRun(false);
+  failed += diskTestRun(true);
   failed += iieSelfTestRun();
   return failed == 0 ? 0 : 1;
 }
@@ -520,13 +622,26 @@ int main(int argc, char **argv) {
     const char *dot = strrchr(argv[7], '.');
     imageProdos = dot != NULL && strcmp(dot, ".po") == 0;
     imageNib = dot != NULL && strcmp(dot, ".nib") == 0;
-    size_t want = imageNib ? sizeof(image) : A2DISK_IMAGE_BYTES;
+    imageWoz = dot != NULL && strcmp(dot, ".woz") == 0;
+    size_t want = imageNib ? (size_t)A2DISK_TRACKS * A2DISK_TRACK_NIBBLES
+                           : A2DISK_IMAGE_BYTES;
     c = fopen(argv[7], "rb");
-    if (c == NULL || fread(image, 1, want, c) != want) {
+    size_t got = c != NULL ? fread(image, 1, sizeof(image), c) : 0;
+    if (c == NULL || (!imageWoz && got != want)) {
       fprintf(stderr, "%s: want %zu bytes\n", argv[7], want);
       return 1;
     }
     fclose(c);
+    imageSize = (uint32_t)got;
+    if (imageWoz) {
+      const char *error = a2woz_open(&woz, readImage, imageSize);
+      if (error != NULL) {
+        fprintf(stderr, "%s: %s\n", argv[7], error);
+        return 1;
+      }
+      printf("WOZ%d, longest track %u bytes\n", woz.version,
+             (unsigned)woz.largestBytes);
+    }
     p5 = p5Rom;
   }
   a2machine_init(model, rom);

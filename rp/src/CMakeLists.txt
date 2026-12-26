@@ -181,6 +181,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2input.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2disk.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2drive.c
+    ${CMAKE_CURRENT_LIST_DIR}/apple2/a2woz.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2menu.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2state.c
     ${CMAKE_CURRENT_LIST_DIR}/apple2/a2sound.c)

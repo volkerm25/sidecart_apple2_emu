@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **`.woz` disk images** (WOZ 1 and 2, 5.25" only, read only). The drive
+  reads their bit streams bit by bit, half tracks included; where a disk
+  has no flux changes it reads noise, as a real drive does, and reading
+  the data latch with Q6 high clears it. Copy-protected originals such as
+  Ikari Warriors and Gremlins boot.
+- Saved states of v0.2.0 are refused: the drive's state has grown.
+- The setup menu no longer shows the network lines.
+
 ## v0.2.0 (2026-12-25) - release
 
 - **Apple //e enhanced with 128 KB.** With its ROMs on the card the app

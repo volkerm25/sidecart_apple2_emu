@@ -18,7 +18,7 @@ python3 "$ROOT/tools/gen_65c02.py" \
 gcc -std=c11 -O2 -Wall -Wextra -DA2_HOST_TEST -I"$ROOT/rp/src/apple2" \
     -I"$ROOT/third_party/reload-emulator/src" -I"$OUT/gen" \
     "$HERE/a2test.c" "$ROOT/rp/src/apple2/a2machine.c" \
-    "$ROOT/rp/src/apple2/a2screen.c" "$ROOT/rp/src/apple2/a2disk.c" \
+    "$ROOT/rp/src/apple2/a2screen.c" "$ROOT/rp/src/apple2/a2disk.c" "$ROOT/rp/src/apple2/a2woz.c" \
     "$ROOT/rp/src/apple2/a2sound.c" -o "$OUT/a2test"
 python3 "$ROOT/tools/gen_65c02.py" --rockwell \
     "$ROOT/third_party/reload-emulator/src/chips/mos6502cpu.h" \

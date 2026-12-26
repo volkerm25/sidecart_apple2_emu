@@ -7,7 +7,9 @@
  * Images in A2DRIVE_FOLDER: 140 KB (35 tracks of 16 sectors) as .dsk and
  * .do in DOS 3.3 sector order or .po in ProDOS order, and .nib, the 35
  * tracks as the drive reads them, 6656 nibbles each (so also disks in
- * other formats, copy protected ones among them). They are read only.
+ * other formats, some copy protected ones among them), and .woz, the
+ * tracks as the bits on the disk, with their length, half tracks and the
+ * gaps copy protection checks (a2woz.h). They are read only.
  */
 
 #ifndef A2DRIVE_H
@@ -21,6 +23,8 @@
 
 #define A2DRIVE_FOLDER A2_FOLDER
 #define A2DRIVE_NIB_BYTES (A2DISK_TRACKS * A2DISK_TRACK_NIBBLES)
+// A .woz is longer than its header, INFO and TMAP.
+#define A2DRIVE_WOZ_MIN_BYTES 256u
 // The longest image name the drive takes, with its terminating zero.
 #define A2DRIVE_NAME_SIZE 128
 

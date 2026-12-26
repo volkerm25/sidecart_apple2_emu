@@ -95,7 +95,8 @@ that the Apple runs even without them on the card.
 **Disks:** 5.25" images of 140 KB, `.dsk` and `.do` in DOS 3.3's sector
 order and `.po` in ProDOS's, and `.nib` images (232,960 bytes), which
 hold the tracks as the drive reads them and so also carry many copy
-protected disks. They are read only: a program that writes to its disk
+protected disks, and `.woz` images (WOZ 1 and 2), the bit streams of
+original disks, which carry most of the rest. They are read only: a program that writes to its disk
 gets the answer of a write-protected disk.
 
 ## Using it
@@ -206,9 +207,6 @@ most effects sound as they should; very high tones are muffled.
 
 - **The //e** is the enhanced one, with a 65C02. An original //e's ROM
   may run on it but is untested. No //c, no IIgs.
-- **`.woz` images.** Many disk images on the internet are `.woz` files
-  (bit streams of original disks); the app does not read them yet. Look
-  for a `.dsk`, `.do`, `.po` or `.nib` of the same game.
 - **Writing to disks.** Disks are read only, so games cannot store high
   scores or saved games on them; F7 and F8 save and load any game instead.
   There is no second drive.

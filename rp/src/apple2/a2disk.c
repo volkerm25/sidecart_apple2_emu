@@ -15,8 +15,14 @@
 #include <stddef.h>
 
 #define VOLUME 254
-#define HALF_TRACKS (A2DISK_TRACKS * 2)
+#define HALF_TRACKS A2DISK_HALF_TRACKS
 #define CYCLES_PER_NIBBLE_SHIFT 5  // 32 cycles
+// A bit stream's bits: 16 in 65 cycles, 4.06 cycles a bit (4 us at the
+// Apple's 1.02 MHz is 4.08).
+#define BITS_PER_LINE 16
+#define CYCLES_PER_LINE 65
+// After a pause, shifting in the last bits is enough to know the latch.
+#define BITS_AFTER_PAUSE 64
 
 #define GAP1 320  // before sector 0
 #define GAP2 6    // between address and data field
@@ -38,13 +44,21 @@ static bool q6, q7;
 static bool drive2;
 static uint32_t lastNibble;  // the nibble number last read, cycle >> 5
 static uint8_t latch;
+// A bit stream's: where the head is, and the sequencer.
+static uint32_t bitPos;     // the next bit to come under the head
+static uint32_t lastCycle;  // of the last read
+static uint32_t cycleRest;  // of the cycles to bits division
+static uint8_t headWindow;  // the last four bits under the head
+static bool oneWaiting;     // a 1 bit came after a complete byte
+static uint16_t noise = 0xACE1u;
 
 // Shared with core 0.
 static volatile bool inserted;
 static volatile bool motor;
-static volatile int wantedTrack = -1;
-static volatile int loadedTrack = -1;
-static const uint8_t *volatile trackNibbles;
+static volatile int wantedHalfTrack = -1;
+static volatile int loadedHalfTrack = -1;
+static const uint8_t *volatile trackData;
+static volatile uint32_t trackBits;  // 0: nibbles
 
 void a2disk_init(const uint8_t *p5) {
   slotRom = p5;
@@ -54,8 +68,13 @@ void a2disk_init(const uint8_t *p5) {
   drive2 = false;
   lastNibble = 0;
   latch = 0;
+  bitPos = 0;
+  lastCycle = 0;
+  cycleRest = 0;
+  headWindow = 0;
+  oneWaiting = false;
   motor = false;
-  wantedTrack = inserted ? 0 : -1;
+  wantedHalfTrack = inserted ? 0 : -1;
 }
 
 bool a2disk_available(void) { return slotRom != NULL; }
@@ -65,7 +84,7 @@ bool a2disk_present(void) { return plugged && slotRom != NULL; }
 uint8_t a2disk_slotRom(uint8_t offset) { return slotRom[offset]; }
 
 static void publishWantedTrack(void) {
-  wantedTrack = (inserted && !drive2) ? halfTrack / 2 : -1;
+  wantedHalfTrack = (inserted && !drive2) ? halfTrack : -1;
 }
 
 // A phase turned on pulls the head to the nearest half track that phase
@@ -85,20 +104,83 @@ static void stepper(uint8_t phase, bool on) {
   }
 }
 
+// The MC3470's noise where the disk has no flux changes: about three
+// bits in ten are 1, as the WOZ reference suggests.
+static uint8_t noiseBit(void) {
+  noise = (uint16_t)((noise >> 1) ^ (-(noise & 1u) & 0xB400u));
+  return (noise & 0xFF) < 77;
+}
+
+// The track under the head as a bit stream, or NULL.
+static const uint8_t *bitTrack(uint32_t *bits) {
+  const uint8_t *track = trackData;
+  *bits = trackBits;
+  if (*bits == 0 || drive2 || !inserted || loadedHalfTrack != halfTrack) {
+    return NULL;
+  }
+  return track;
+}
+
+// The bits that passed under the head up to cycle. In read mode (Q6 and Q7
+// low) they go through the sequencer into the latch; otherwise they only
+// pass.
+static void advanceBits(uint32_t cycle, const uint8_t *data, uint32_t bits) {
+  uint32_t delta = cycle - lastCycle;
+  lastCycle = cycle;
+  if (delta > (1u << 20)) delta = 1u << 20;  // keeps the product in range
+  uint32_t scaled = delta * BITS_PER_LINE + cycleRest;
+  uint32_t count = scaled / CYCLES_PER_LINE;
+  cycleRest = scaled % CYCLES_PER_LINE;
+  if (bitPos >= bits) bitPos %= bits;  // another track, maybe shorter
+  bool shift = !q6 && !q7;
+  if (count > BITS_AFTER_PAUSE || !shift) {
+    uint32_t skip = shift ? count - BITS_AFTER_PAUSE : count;
+    bitPos = (bitPos + skip) % bits;
+    count -= skip;
+  }
+  uint8_t l = latch;
+  while (count-- > 0) {
+    uint8_t b = (uint8_t)((data[bitPos >> 3] >> (7 - (bitPos & 7))) & 1);
+    if (++bitPos == bits) bitPos = 0;
+    // The drive's amplifier, as the WOZ reference has it: the bit a cell
+    // late, and noise once four cells in a row had no flux change.
+    headWindow = (uint8_t)(((headWindow << 1) | b) & 0x0F);
+    b = headWindow != 0 ? (uint8_t)((headWindow >> 1) & 1) : noiseBit();
+    if (!(l & 0x80)) {
+      l = (uint8_t)((l << 1) | b);
+    } else if (oneWaiting) {
+      // The byte stayed for the bit cell of the 1 after it.
+      l = (uint8_t)(2 | b);
+      oneWaiting = false;
+    } else if (b) {
+      oneWaiting = true;
+    }
+  }
+  latch = l;
+}
+
 static uint8_t readData(uint32_t cycle) {
+  uint32_t bits;
+  const uint8_t *stream = bitTrack(&bits);
+  if (stream != NULL) {
+    advanceBits(cycle, stream, bits);
+    return latch;
+  }
+  const uint8_t *track = trackData;
+  bool noTrack = drive2 || !inserted || loadedHalfTrack != halfTrack ||
+                 track == NULL;
   uint32_t nibble = cycle >> CYCLES_PER_NIBBLE_SHIFT;
   if (nibble == lastNibble) return latch & 0x7F;  // the next not yet in
   lastNibble = nibble;
-  const uint8_t *track = trackNibbles;
-  if (drive2 || !inserted || loadedTrack != halfTrack / 2 || track == NULL) {
-    latch = 0;
-  } else {
-    latch = track[nibble % A2DISK_TRACK_NIBBLES];
-  }
+  latch = noTrack ? 0 : track[nibble % A2DISK_TRACK_NIBBLES];
   return latch;
 }
 
 uint8_t a2disk_io(uint8_t n, bool read, uint8_t bus, uint32_t cycle) {
+  // A bit stream: the bits up to now in the mode they came in.
+  uint32_t bits;
+  const uint8_t *stream = bitTrack(&bits);
+  if (stream != NULL) advanceBits(cycle, stream, bits);
   if (n < 8) {
     stepper(n >> 1, n & 1);
   } else {
@@ -121,6 +203,12 @@ uint8_t a2disk_io(uint8_t n, bool read, uint8_t bus, uint32_t cycle) {
         q6 = false;
         break;
       case 0xD:
+        // Q6 high clears the latch: the next byte starts at the next 1
+        // bit, which copy protection uses to read a track out of step.
+        if (stream != NULL && !q7) {
+          latch = 0;
+          oneWaiting = false;
+        }
         q6 = true;
         break;
       case 0xE:
@@ -138,22 +226,28 @@ uint8_t a2disk_io(uint8_t n, bool read, uint8_t bus, uint32_t cycle) {
 
 void a2disk_insert(bool in) {
   if (in) plugged = true;
-  loadedTrack = -1;
+  loadedHalfTrack = -1;
   inserted = in;
-  wantedTrack = (in && !drive2) ? halfTrack / 2 : -1;
+  wantedHalfTrack = (in && !drive2) ? halfTrack : -1;
 }
 
-int a2disk_wantedTrack(void) { return wantedTrack; }
+int a2disk_wantedHalfTrack(void) { return wantedHalfTrack; }
 
-int a2disk_loadedTrack(void) { return loadedTrack; }
+int a2disk_wantedTrack(void) {
+  int half = wantedHalfTrack;
+  return half < 0 ? -1 : half / 2;
+}
 
-void a2disk_setTrack(int track, const uint8_t *nibbles) {
-  if (track < 0) {
-    loadedTrack = -1;
+int a2disk_loadedHalfTrack(void) { return loadedHalfTrack; }
+
+void a2disk_setTrack(int half, const uint8_t *data, uint32_t bits) {
+  if (half < 0) {
+    loadedHalfTrack = -1;
     return;
   }
-  trackNibbles = nibbles;
-  loadedTrack = track;
+  trackData = data;
+  trackBits = bits;
+  loadedHalfTrack = half;
 }
 
 bool a2disk_motorOn(void) { return motor; }
@@ -165,6 +259,9 @@ bool a2disk_state(A2StateIo io) {
             io(&q6, sizeof(q6)) && io(&q7, sizeof(q7)) &&
             io(&drive2, sizeof(drive2)) &&
             io(&lastNibble, sizeof(lastNibble)) && io(&latch, sizeof(latch)) &&
+            io(&bitPos, sizeof(bitPos)) && io(&lastCycle, sizeof(lastCycle)) &&
+            io(&cycleRest, sizeof(cycleRest)) && io(&headWindow, sizeof(headWindow)) &&
+            io(&oneWaiting, sizeof(oneWaiting)) && io(&noise, sizeof(noise)) &&
             io(&motorOn, sizeof(motorOn)) && io(&isPlugged, sizeof(isPlugged));
   plugged = isPlugged;
   motor = motorOn;
@@ -173,7 +270,8 @@ bool a2disk_state(A2StateIo io) {
 
 void a2disk_stateLoaded(void) {
   if (halfTrack < 0 || halfTrack >= HALF_TRACKS) halfTrack = 0;
-  loadedTrack = -1;
+  if (noise == 0) noise = 0xACE1u;
+  loadedHalfTrack = -1;
   publishWantedTrack();
 }
 
