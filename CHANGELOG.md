@@ -1,11 +1,14 @@
 # Changelog
 
-## Unreleased
+## v1.0.0 (2026-12-28) - release
 
+- **Version 1.0.0.** The app is now in the store's stable channel, and the
+  README describes the installation without the Testing channel.
 - **Turbo:** **T** in the F10 menu runs the Apple at up to twice its
   speed, as far as the RP keeps up, for loading and for text adventures
   that load from the disk all the time.
 - The disk menu names `.woz` among the images it looks for.
+- The app's icon has the same background as those of the other emulators.
 
 ## v0.3.0 (2026-12-26) - release
 

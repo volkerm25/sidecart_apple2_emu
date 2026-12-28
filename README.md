@@ -8,9 +8,8 @@ runs the Apple, and the Atari ST shows its picture, plays its speaker on
 the YM2149 and lends it keyboard and joystick. Disk images come from the
 cartridge's SD card.
 
-The project is young (see [CHANGELOG.md](CHANGELOG.md)) and is in the
-store's **Testing** channel. Many games run, but not all; the
-[limits](#what-does-not-work-yet) below say why.
+Many games run, but not all; the [limits](#what-does-not-work-yet) below
+say why. [CHANGELOG.md](CHANGELOG.md) lists what each version added.
 
 ## What you need
 
@@ -45,13 +44,12 @@ store's **Testing** channel. Many games run, but not all; the
 
 ## Installation
 
-The app is in the Testing channel of the
-[SidecarTridge Microfirmware Store](https://md-store.sidecartridge.com/?channel=test#atari-st).
+The app is in the
+[SidecarTridge Microfirmware Store](https://md-store.sidecartridge.com/#atari-st/51f75f15-7875-4073-bcd2-e6f0dd78c1c9).
 To install it from the Booster:
 
-1. Open the Booster's web page and go to **Apps**. Switch to the
-   **Testing** channel, find **Apple II Emulator** and click
-   **Download**.
+1. Open the Booster's web page and go to **Apps**. Find **Apple II
+   Emulator** and click **Download**.
 2. Copy the ROM files to the folder `/apple2/roms` of the SD card. These
    names work too: `apple2ee.rom` or `apple2e_enhanced.rom` for the //e's
    ROM, `342-0265-a.bin`, `342-0265-a.rom` or `apple2e.chr` for its video

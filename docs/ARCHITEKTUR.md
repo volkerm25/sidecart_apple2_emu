@@ -1,6 +1,6 @@
 # Apple II auf dem SidecarTridge Multi-device – Ausgangslage und Architektur
 
-Stand 2026-12-23, vor Phase 0. Fünftes Emulatorprojekt nach `sidecart_c64_emu`,
+Stand 2026-12-23, vor Phase 0; Nachträge bis v1.0.0 (2026-12-28). Fünftes Emulatorprojekt nach `sidecart_c64_emu`,
 `sidecart_800xl_emu`, `sidecart_cpc_emu` und dessen RP2350-Port `sidecart_cpc_rp2350`
 (Nachbarordner unter `~/prj/`). Deren `docs/ARCHITEKTUR.md` enthalten die Messungen
 und Entscheidungen zur ST-Ein-/Ausgabe, die hier weiter gelten. Am nächsten liegt
@@ -334,6 +334,12 @@ und das Video-ROM 342-0265-A (4 KB, MD5 `9123fff3442c0e688cc6816be88dd4ab`).
    Debug-Build passt nicht in den RAM (23.100 Byte zu viel). Erst nach dem ersten
    Release die URL in `merge_apps.py` unter `TEST_SOURCES` eintragen (eine Quelle, die
    nicht geladen werden kann, stoppt das Skript).
+6. **v0.2.0** – Apple //e enhanced mit 128 KB (65C02, 80 Spalten, Double Hi-Res),
+   `[C]` im Setup-Menü. **v0.3.0** – `.woz`, Rauschen leerer Laufwerke, Disk II im RAM,
+   Bild über 80-Spalten-Text in Farbe (Timer-B-Umschaltung).
+7. **v1.0.0** – v0.3.0 plus Turbo, im **stable-Kanal**: die Apple-URL steht in
+   `merge_apps.py` jetzt in `SOURCES`, damit listen sie `apps.json` und
+   `apps-test.json`.
 
 ## 6. Gelernte Lektionen aus den Nachbarprojekten
 
